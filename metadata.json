@@ -1,0 +1,6 @@
+{
+  "name": "OmniSave",
+  "description": "Tactile personal archive and visual pinboard for AI chats, links, images, PDFs, documents, Markdown, and prompts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
