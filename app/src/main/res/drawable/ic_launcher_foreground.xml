@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_omnisave_floppy_logo_1796735838084"
+        android:drawable="@drawable/ic_omnisafe_notebook_icon_1796824870361"
         android:gravity="center" />
 </layer-list>

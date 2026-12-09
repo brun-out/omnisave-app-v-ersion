@@ -1,28 +1,47 @@
 package com.example.data
 
 import android.net.Uri
+import androidx.room.withTransaction
 import com.example.data.local.ArchiveEntryEntity
 import com.example.data.local.EntryRevisionEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.OmniSaveDatabase
 import com.example.data.local.ProjectMergeEntity
 import com.example.data.model.AccentPalette
+import com.example.data.model.AppLockAuthType
 import com.example.data.model.BoardThemeMode
 import com.example.data.model.EntryType
+import com.example.data.model.MonographSelfDestructMode
 import com.example.data.model.WorkspacePreferences
 import com.example.data.preferences.WorkspacePreferencesStore
 import com.example.service.FileVaultManager
+import com.example.service.NoteImportManager
 import com.example.service.OcrTaggingEngine
 import com.example.service.OgMetadataFetcher
+import com.example.service.SecurityLockHelper
 import com.example.service.ZipBackupExporter
 import com.example.service.ZipBackupSummary
+import com.example.ui.theme.FolderSwatchColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.UUID
 import kotlin.math.abs
+
+data class NoteImportSummary(
+    val importedEntries: Int,
+    val createdFolders: Int
+)
+
+data class PinVerifyOutcome(
+    val success: Boolean,
+    val failedAttempts: Int = 0,
+    val lockoutSeconds: Int = 0,
+    val remainingBeforeCooldown: Int = SecurityLockHelper.MAX_ATTEMPTS_BEFORE_COOLDOWN
+)
 
 class OmniSaveRepository(
     private val database: OmniSaveDatabase,
@@ -30,7 +49,8 @@ class OmniSaveRepository(
     val fileVaultManager: FileVaultManager,
     private val ogFetcher: OgMetadataFetcher,
     val ocrEngine: OcrTaggingEngine,
-    private val zipExporter: ZipBackupExporter
+    private val zipExporter: ZipBackupExporter,
+    private val noteImporter: NoteImportManager
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -55,7 +75,13 @@ class OmniSaveRepository(
         )
     }
 
-    suspend fun deleteFolder(folderId: Long) {
+    suspend fun renameFolder(folderId: Long, newName: String, colorHex: Long) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        folderDao.updateFolder(folderId, clean, colorHex)
+    }
+
+    suspend fun deleteFolder(folderId: Long) = database.withTransaction {
         entryDao.clearFolderFromEntries(folderId)
         mergeDao.deleteMergesForFolder(folderId)
         folderDao.deleteFolderById(folderId)
@@ -68,6 +94,89 @@ class OmniSaveRepository(
         mergeDao.insertMerge(
             ProjectMergeEntity(folderAId = first, folderBId = second)
         )
+    }
+
+    suspend fun combineFolders(
+        sourceFolderId: Long,
+        targetFolderId: Long,
+        deleteSourceAfterMerge: Boolean
+    ): Int {
+        if (sourceFolderId == targetFolderId) return 0
+        val entries = entryDao.getAllEntriesOnce()
+        val movedCount = entries.count { it.folderId == sourceFolderId }
+        val now = System.currentTimeMillis()
+        entryDao.reassignFolderEntries(
+            fromFolderId = sourceFolderId,
+            toFolderId = targetFolderId,
+            updatedAt = now
+        )
+        if (deleteSourceAfterMerge) {
+            mergeDao.deleteMergesForFolder(sourceFolderId)
+            folderDao.deleteFolderById(sourceFolderId)
+        }
+        return movedCount
+    }
+
+    suspend fun combineMultipleFolders(
+        selectedFolderIds: List<Long>,
+        targetFolderId: Long?,
+        newMergedFolderName: String?,
+        newMergedFolderColorHex: Long = FolderSwatchColors.first(),
+        deleteSourcesAfterMerge: Boolean
+    ): Pair<Int, String> = database.withTransaction {
+        val now = System.currentTimeMillis()
+        val resolvedTargetId: Long
+        val resolvedTargetName: String
+
+        val trimmedNewName = newMergedFolderName?.trim().orEmpty()
+        if (trimmedNewName.isNotEmpty()) {
+            resolvedTargetId = folderDao.insertFolder(
+                FolderEntity(
+                    name = trimmedNewName,
+                    colorHex = newMergedFolderColorHex,
+                    createdAt = now
+                )
+            )
+            resolvedTargetName = trimmedNewName
+        } else {
+            val existingId = targetFolderId ?: selectedFolderIds.firstOrNull() ?: return@withTransaction 0 to ""
+            resolvedTargetId = existingId
+            resolvedTargetName = folderDao.getAllFoldersOnce()
+                .firstOrNull { it.id == existingId }?.name ?: "Merged Folder"
+        }
+
+        val sourceIds = selectedFolderIds.distinct().filter { it != resolvedTargetId }
+        if (sourceIds.isEmpty()) return@withTransaction 0 to resolvedTargetName
+
+        val sourceSet = sourceIds.toSet()
+        val movedCount = entryDao.getAllEntriesOnce().count { it.folderId in sourceSet }
+        sourceIds.forEach { srcId ->
+            entryDao.reassignFolderEntries(
+                fromFolderId = srcId,
+                toFolderId = resolvedTargetId,
+                updatedAt = now
+            )
+            if (deleteSourcesAfterMerge) {
+                mergeDao.deleteMergesForFolder(srcId)
+                folderDao.deleteFolderById(srcId)
+            }
+        }
+        movedCount to resolvedTargetName
+    }
+
+    suspend fun linkMultipleFolders(folderIds: List<Long>): Int {
+        val unique = folderIds.distinct()
+        if (unique.size < 2) return 0
+        var linksCreated = 0
+        for (i in unique.indices) {
+            for (j in i + 1 until unique.size) {
+                val a = minOf(unique[i], unique[j])
+                val b = maxOf(unique[i], unique[j])
+                mergeDao.insertMerge(ProjectMergeEntity(folderAId = a, folderBId = b))
+                linksCreated++
+            }
+        }
+        return linksCreated
     }
 
     suspend fun unmergeFolders(mergeId: Long) {
@@ -84,7 +193,9 @@ class OmniSaveRepository(
         manualTags: List<String>,
         pinToBoard: Boolean,
         starItem: Boolean,
-        noteColorIndex: Int
+        noteColorIndex: Int,
+        reminderAt: Long? = null,
+        isLocked: Boolean = false
     ): Long {
         val prefs = preferencesFlow.first()
         val existingFolders = folderDao.getAllFoldersOnce()
@@ -93,38 +204,81 @@ class OmniSaveRepository(
         var localPath: String? = null
         var originalFileName: String? = null
         var mimeType: String? = null
-        var resolvedContent = content.trim()
+        var resolvedContent = com.example.service.DocumentFormatEngine.normalizeUtf8(content.trim())
 
         if (importedUri != null) {
             val imported = fileVaultManager.importFromUri(importedUri)
             if (imported != null) {
                 localPath = imported.localPath
-                originalFileName = imported.originalName
+                originalFileName = com.example.service.DocumentFormatEngine.normalizeUtf8(imported.originalName)
                 mimeType = imported.mimeType
-                if (type == EntryType.MARKDOWN || type == EntryType.DOCUMENT) {
-                    val isTextLike = imported.mimeType.startsWith("text/") ||
-                        imported.originalName.endsWith(".md", ignoreCase = true) ||
-                        imported.originalName.endsWith(".txt", ignoreCase = true) ||
-                        imported.originalName.endsWith(".json", ignoreCase = true)
-                    if (isTextLike && resolvedContent.isBlank()) {
-                        resolvedContent = fileVaultManager.readUtf8Text(imported.localPath)
+                val lowerOrig = imported.originalName.lowercase()
+                if (resolvedContent.isBlank()) {
+                    resolvedContent = when {
+                        lowerOrig.endsWith(".docx") || imported.mimeType.contains("wordprocessingml") -> {
+                            runCatching {
+                                com.example.service.DocumentFormatEngine.extractTextFromDocxBytes(
+                                    java.io.File(imported.localPath).readBytes()
+                                )
+                            }.getOrDefault("")
+                        }
+                        lowerOrig.endsWith(".doc") || imported.mimeType.equals("application/msword", ignoreCase = true) -> {
+                            runCatching {
+                                com.example.service.DocumentFormatEngine.extractReadableTextFromLegacyDocBytes(
+                                    java.io.File(imported.localPath).readBytes()
+                                )
+                            }.getOrDefault("")
+                        }
+                        lowerOrig.endsWith(".pdf") || imported.mimeType.equals("application/pdf", ignoreCase = true) -> {
+                            runCatching {
+                                com.example.service.DocumentFormatEngine.extractSelectableTextFromPdfBytes(
+                                    java.io.File(imported.localPath).readBytes()
+                                ).take(6000)
+                            }.getOrDefault("")
+                        }
+                        type == EntryType.MARKDOWN || type == EntryType.DOCUMENT ||
+                            imported.mimeType.startsWith("text/") ||
+                            lowerOrig.endsWith(".md") || lowerOrig.endsWith(".markdown") ||
+                            lowerOrig.endsWith(".txt") || lowerOrig.endsWith(".json") -> {
+                            com.example.service.DocumentFormatEngine.normalizeUtf8(
+                                fileVaultManager.readUtf8Text(imported.localPath)
+                            )
+                        }
+                        else -> resolvedContent
                     }
                 }
             }
         }
 
         val normalizedUrl = rawUrl?.let { ogFetcher.normalizeUrl(it) }?.takeIf { it.isNotBlank() }
-        val resolvedTitle = title.trim().ifBlank {
-            originalFileName
-                ?: normalizedUrl?.removePrefix("https://")?.removePrefix("http://")?.take(48)
-                ?: "${type.displayLabel} #${existingEntries.size + 1}"
+        val resolvedTitle = com.example.service.DocumentFormatEngine.normalizeUtf8(
+            title.trim().ifBlank {
+                originalFileName
+                    ?: normalizedUrl?.removePrefix("https://")?.removePrefix("http://")?.take(48)
+                    ?: "${type.displayLabel} #${existingEntries.size + 1}"
+            }
+        )
+
+        val autoContextTags = if (prefs.autoOcrEnabled) {
+            ocrEngine.extractKeywords(
+                text = listOf(resolvedTitle, resolvedContent).filter { it.isNotBlank() }.joinToString("\n"),
+                entryType = type,
+                url = normalizedUrl
+            )
+        } else {
+            emptyList()
         }
+        val combinedInitialTags = (manualTags + autoContextTags)
+            .map { com.example.service.DocumentFormatEngine.normalizeUtf8(it.trim()) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .take(8)
 
         val resolvedFolderId = manualFolderId ?: if (prefs.autoCategorizeEnabled) {
             ocrEngine.suggestAutoFolderId(
                 title = resolvedTitle,
                 content = resolvedContent,
-                tags = manualTags,
+                tags = combinedInitialTags,
                 entryType = type,
                 folders = existingFolders
             )
@@ -137,7 +291,8 @@ class OmniSaveRepository(
                 type == EntryType.NOTE ||
                 type == EntryType.AI_CHAT ||
                 type == EntryType.PROMPT ||
-                type == EntryType.MARKDOWN
+                type == EntryType.MARKDOWN ||
+                type == EntryType.LINK
             )
 
         val nextOrder = (existingEntries.maxOfOrNull { it.boardOrder } ?: -1) + 1
@@ -152,18 +307,19 @@ class OmniSaveRepository(
             originalFileName = originalFileName,
             mimeType = mimeType,
             folderId = resolvedFolderId,
-            tagsCsv = manualTags.distinctBy { it.lowercase() }.joinToString(", "),
+            tagsCsv = combinedInitialTags.joinToString(", "),
             ocrStatus = if (needsBackgroundOcr) "SCANNING" else "IDLE",
             isPinned = pinToBoard,
             isStarred = starItem,
             noteColorIndex = noteColorIndex,
             boardOrder = nextOrder,
-            tiltDegrees = tilt
+            tiltDegrees = tilt,
+            reminderAt = reminderAt,
+            isLocked = isLocked
         )
 
         val newId = entryDao.insertEntry(entry)
 
-        // Initial v1 snapshot for version control
         revisionDao.insertRevision(
             EntryRevisionEntity(
                 entryId = newId,
@@ -175,55 +331,58 @@ class OmniSaveRepository(
             )
         )
 
-        // Background Open Graph metadata scraping for links
         if (type == EntryType.LINK && normalizedUrl != null) {
             scope.launch {
                 val og = ogFetcher.fetchMetadata(normalizedUrl)
-                val latest = entryDao.getEntryById(newId) ?: return@launch
-                val updatedTitle = if (title.isBlank() && !og.title.isNullOrBlank()) {
-                    og.title
-                } else {
-                    latest.title
-                }
-                entryDao.updateEntry(
-                    latest.copy(
-                        title = updatedTitle,
-                        ogTitle = og.title,
-                        ogDescription = og.description,
-                        ogImageUrl = og.imageUrl,
-                        ogFaviconUrl = og.faviconUrl,
-                        updatedAt = System.currentTimeMillis()
+                database.withTransaction {
+                    val latest = entryDao.getEntryById(newId) ?: return@withTransaction
+                    val updatedTitle = if (title.isBlank() && !og.title.isNullOrBlank()) {
+                        og.title
+                    } else {
+                        latest.title
+                    }
+                    entryDao.updateEntry(
+                        latest.copy(
+                            title = updatedTitle,
+                            ogTitle = og.title,
+                            ogDescription = og.description,
+                            ogImageUrl = og.imageUrl,
+                            ogFaviconUrl = og.faviconUrl,
+                            updatedAt = System.currentTimeMillis()
+                        )
                     )
-                )
+                }
             }
         }
 
-        // Background OCR & automated metadata tagging
         if (needsBackgroundOcr) {
             scope.launch {
                 val scan = ocrEngine.scanAndExtract(
                     entryType = type,
                     title = resolvedTitle,
                     content = resolvedContent,
-                    localFilePath = localPath
+                    localFilePath = localPath,
+                    url = normalizedUrl
                 )
-                val latest = entryDao.getEntryById(newId) ?: return@launch
-                val existingTags = latest.tagsCsv
-                    .split(",")
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                val mergedTags = (existingTags + scan.generatedTags)
-                    .distinctBy { it.lowercase() }
-                    .take(8)
+                database.withTransaction {
+                    val latest = entryDao.getEntryById(newId) ?: return@withTransaction
+                    val existingTags = latest.tagsCsv
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                    val mergedTags = (existingTags + scan.generatedTags)
+                        .distinctBy { it.lowercase() }
+                        .take(8)
 
-                entryDao.updateEntry(
-                    latest.copy(
-                        ocrExtractedText = scan.extractedText,
-                        tagsCsv = mergedTags.joinToString(", "),
-                        ocrStatus = "DONE",
-                        updatedAt = System.currentTimeMillis()
+                    entryDao.updateEntry(
+                        latest.copy(
+                            ocrExtractedText = scan.extractedText,
+                            tagsCsv = mergedTags.joinToString(", "),
+                            ocrStatus = "DONE",
+                            updatedAt = System.currentTimeMillis()
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -237,8 +396,8 @@ class OmniSaveRepository(
         newTags: List<String>,
         newFolderId: Long?,
         revisionSummary: String = "Edited note"
-    ) {
-        val current = entryDao.getEntryById(entryId) ?: return
+    ) = database.withTransaction {
+        val current = entryDao.getEntryById(entryId) ?: return@withTransaction
         val cleanTitle = newTitle.trim().ifBlank { current.title }
         val cleanTags = newTags.map { it.trim() }.filter { it.isNotBlank() }
             .distinctBy { it.lowercase() }
@@ -266,8 +425,48 @@ class OmniSaveRepository(
         )
     }
 
-    suspend fun restoreRevision(revision: EntryRevisionEntity) {
-        val current = entryDao.getEntryById(revision.entryId) ?: return
+    suspend fun saveEditAndRefreshMonograph(
+        entryId: Long,
+        newTitle: String,
+        newContent: String,
+        newTags: List<String>,
+        newFolderId: Long?
+    ): Boolean = database.withTransaction {
+        val current = entryDao.getEntryById(entryId) ?: return@withTransaction false
+        val cleanTitle = newTitle.trim().ifBlank { current.title }
+        val cleanTags = newTags.map { it.trim() }.filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .joinToString(", ")
+        val now = System.currentTimeMillis()
+        val hasMonograph = !current.monographUrl.isNullOrBlank()
+
+        entryDao.updateEntry(
+            current.copy(
+                title = cleanTitle,
+                content = newContent,
+                tagsCsv = cleanTags,
+                folderId = newFolderId,
+                monographPublishedAt = if (hasMonograph) now else current.monographPublishedAt,
+                updatedAt = now
+            )
+        )
+
+        val nextVersion = revisionDao.getMaxVersionNumber(entryId) + 1
+        revisionDao.insertRevision(
+            EntryRevisionEntity(
+                entryId = entryId,
+                versionNumber = nextVersion,
+                title = cleanTitle,
+                content = newContent,
+                tagsCsv = cleanTags,
+                summary = if (hasMonograph) "Updated Monograph snapshot" else "Edited note"
+            )
+        )
+        hasMonograph
+    }
+
+    suspend fun restoreRevision(revision: EntryRevisionEntity) = database.withTransaction {
+        val current = entryDao.getEntryById(revision.entryId) ?: return@withTransaction
         val updated = current.copy(
             title = revision.title,
             content = revision.content,
@@ -289,26 +488,153 @@ class OmniSaveRepository(
         )
     }
 
-    suspend fun togglePin(entry: ArchiveEntryEntity) {
+    suspend fun togglePin(entry: ArchiveEntryEntity) = database.withTransaction {
+        val current = entryDao.getEntryById(entry.id) ?: return@withTransaction
         entryDao.updateEntry(
-            entry.copy(
-                isPinned = !entry.isPinned,
+            current.copy(
+                isPinned = !current.isPinned,
                 updatedAt = System.currentTimeMillis()
             )
         )
     }
 
-    suspend fun toggleStar(entry: ArchiveEntryEntity) {
+    suspend fun toggleStar(entry: ArchiveEntryEntity) = database.withTransaction {
+        val current = entryDao.getEntryById(entry.id) ?: return@withTransaction
         entryDao.updateEntry(
-            entry.copy(
-                isStarred = !entry.isStarred,
+            current.copy(
+                isStarred = !current.isStarred,
                 updatedAt = System.currentTimeMillis()
             )
         )
     }
 
-    suspend fun updateEntryOffset(entryId: Long, offsetX: Float, offsetY: Float) {
-        val current = entryDao.getEntryById(entryId) ?: return
+    suspend fun setArchived(entry: ArchiveEntryEntity, archived: Boolean) = database.withTransaction {
+        val current = entryDao.getEntryById(entry.id) ?: return@withTransaction
+        entryDao.updateEntry(
+            current.copy(
+                isArchived = archived,
+                isPinned = if (archived) false else current.isPinned,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun moveToTrash(entry: ArchiveEntryEntity) = database.withTransaction {
+        val current = entryDao.getEntryById(entry.id) ?: return@withTransaction
+        entryDao.updateEntry(
+            current.copy(
+                isTrashed = true,
+                isPinned = false,
+                trashedAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun restoreFromTrash(entry: ArchiveEntryEntity) = database.withTransaction {
+        val current = entryDao.getEntryById(entry.id) ?: return@withTransaction
+        entryDao.updateEntry(
+            current.copy(
+                isTrashed = false,
+                trashedAt = null,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setReminder(entryId: Long, reminderAt: Long?) = database.withTransaction {
+        val current = entryDao.getEntryById(entryId) ?: return@withTransaction
+        entryDao.updateEntry(
+            current.copy(
+                reminderAt = reminderAt,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setEntryLocked(entryId: Long, locked: Boolean) = database.withTransaction {
+        val current = entryDao.getEntryById(entryId) ?: return@withTransaction
+        entryDao.updateEntry(
+            current.copy(
+                isLocked = locked,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun publishMonograph(
+        entryId: Long,
+        passwordProtectionEnabled: Boolean,
+        rawPassword: String,
+        selfDestructMode: MonographSelfDestructMode
+    ): String? = database.withTransaction {
+        val current = entryDao.getEntryById(entryId) ?: return@withTransaction null
+        val slug = current.monographId ?: UUID.randomUUID().toString().replace("-", "").take(10)
+        val url = "https://omnisave.app/monograph/$slug"
+        val now = System.currentTimeMillis()
+
+        val passwordHash = if (passwordProtectionEnabled && rawPassword.isNotBlank()) {
+            SecurityLockHelper.createCombinedPasswordHash(rawPassword)
+        } else if (passwordProtectionEnabled && !current.monographPasswordHash.isNullOrBlank()) {
+            current.monographPasswordHash
+        } else {
+            null
+        }
+
+        val expiresAt = when (selfDestructMode) {
+            MonographSelfDestructMode.ONE_HOUR -> now + 3_600_000L
+            MonographSelfDestructMode.TWENTY_FOUR_HOURS -> now + 86_400_000L
+            MonographSelfDestructMode.SEVEN_DAYS -> now + 7L * 86_400_000L
+            else -> null
+        }
+
+        entryDao.updateEntry(
+            current.copy(
+                monographId = slug,
+                monographUrl = url,
+                monographPasswordHash = passwordHash,
+                monographSelfDestructMode = selfDestructMode.name,
+                monographExpiresAt = expiresAt,
+                monographPublishedAt = now,
+                updatedAt = now
+            )
+        )
+        url
+    }
+
+    suspend fun updatePublishedMonographSnapshot(entryId: Long): Boolean = database.withTransaction {
+        val current = entryDao.getEntryById(entryId) ?: return@withTransaction false
+        if (current.monographUrl.isNullOrBlank()) return@withTransaction false
+        val now = System.currentTimeMillis()
+        entryDao.updateEntry(
+            current.copy(
+                monographPublishedAt = now,
+                updatedAt = now
+            )
+        )
+        true
+    }
+
+    suspend fun unpublishMonograph(entryId: Long) = database.withTransaction {
+        val current = entryDao.getEntryById(entryId) ?: return@withTransaction
+        entryDao.updateEntry(
+            current.copy(
+                monographId = null,
+                monographUrl = null,
+                monographPasswordHash = null,
+                monographSelfDestructMode = null,
+                monographExpiresAt = null,
+                monographPublishedAt = null,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun expireDueMonographs(): Int =
+        entryDao.expireDueMonographs(System.currentTimeMillis())
+
+    suspend fun updateEntryOffset(entryId: Long, offsetX: Float, offsetY: Float) = database.withTransaction {
+        val current = entryDao.getEntryById(entryId) ?: return@withTransaction
         entryDao.updateEntry(
             current.copy(
                 offsetX = offsetX.coerceIn(-40f, 40f),
@@ -317,9 +643,10 @@ class OmniSaveRepository(
         )
     }
 
-    suspend fun tidyPinboard() {
+    suspend fun tidyPinboard() = database.withTransaction {
         val all = entryDao.getAllEntriesOnce()
-        all.sortedWith(compareByDescending<ArchiveEntryEntity> { it.isPinned }.thenBy { it.boardOrder })
+        all.filter { !it.isTrashed && !it.isArchived }
+            .sortedWith(compareByDescending<ArchiveEntryEntity> { it.isPinned }.thenBy { it.boardOrder })
             .forEachIndexed { index, entry ->
                 entryDao.updateEntry(
                     entry.copy(
@@ -332,37 +659,187 @@ class OmniSaveRepository(
             }
     }
 
-    suspend fun deleteEntry(entry: ArchiveEntryEntity) {
+    suspend fun deleteEntryPermanently(entry: ArchiveEntryEntity) {
         fileVaultManager.deleteLocalFile(entry.localFilePath)
-        revisionDao.deleteRevisionsForEntry(entry.id)
-        entryDao.deleteEntryById(entry.id)
+        database.withTransaction {
+            revisionDao.deleteRevisionsForEntry(entry.id)
+            entryDao.deleteEntryById(entry.id)
+        }
+    }
+
+    suspend fun emptyTrash() {
+        val trashed = entryDao.getAllEntriesOnce().filter { it.isTrashed }
+        trashed.forEach { entry ->
+            fileVaultManager.deleteLocalFile(entry.localFilePath)
+        }
+        database.withTransaction {
+            trashed.forEach { entry ->
+                revisionDao.deleteRevisionsForEntry(entry.id)
+            }
+            entryDao.emptyTrash()
+        }
     }
 
     suspend fun refreshLinkMetadata(entryId: Long): Boolean {
-        val current = entryDao.getEntryById(entryId) ?: return false
-        val url = current.url?.takeIf { it.isNotBlank() } ?: return false
+        val initial = entryDao.getEntryById(entryId) ?: return false
+        val url = initial.url?.takeIf { it.isNotBlank() } ?: return false
         val og = ogFetcher.fetchMetadata(url)
-        val updatedTitle = if (!og.title.isNullOrBlank() &&
-            (current.title == current.ogTitle || current.title.startsWith("http") || current.title.contains("."))
-        ) {
-            og.title
-        } else {
-            current.title
-        }
-        entryDao.updateEntry(
-            current.copy(
-                title = updatedTitle,
-                ogTitle = og.title ?: current.ogTitle,
-                ogDescription = og.description ?: current.ogDescription,
-                ogImageUrl = og.imageUrl ?: current.ogImageUrl,
-                ogFaviconUrl = og.faviconUrl ?: current.ogFaviconUrl,
-                updatedAt = System.currentTimeMillis()
+        return database.withTransaction {
+            val current = entryDao.getEntryById(entryId) ?: return@withTransaction false
+            val updatedTitle = if (!og.title.isNullOrBlank() &&
+                (current.title == current.ogTitle || current.title.startsWith("http") || current.title.contains("."))
+            ) {
+                og.title
+            } else {
+                current.title
+            }
+            entryDao.updateEntry(
+                current.copy(
+                    title = updatedTitle,
+                    ogTitle = og.title ?: current.ogTitle,
+                    ogDescription = og.description ?: current.ogDescription,
+                    ogImageUrl = og.imageUrl ?: current.ogImageUrl,
+                    ogFaviconUrl = og.faviconUrl ?: current.ogFaviconUrl,
+                    updatedAt = System.currentTimeMillis()
+                )
             )
+            true
+        }
+    }
+
+    suspend fun importStructuredNotes(uris: List<Uri>): Result<NoteImportSummary> = runCatching {
+        val prefs = preferencesFlow.first()
+        val existingFolders = folderDao.getAllFoldersOnce().toMutableList()
+        val existingEntries = entryDao.getAllEntriesOnce()
+        var nextOrder = (existingEntries.maxOfOrNull { it.boardOrder } ?: -1) + 1
+        var createdFoldersCount = 0
+        var importedEntriesCount = 0
+
+        val folderIdByNameLower = existingFolders.associate { it.name.lowercase() to it.id }.toMutableMap()
+
+        for (uri in uris) {
+            val batch = noteImporter.parseUri(uri).getOrThrow()
+
+            batch.folders.forEach { f ->
+                val key = f.name.trim().lowercase()
+                if (key.isNotBlank() && !folderIdByNameLower.containsKey(key)) {
+                    val newFId = folderDao.insertFolder(
+                        FolderEntity(
+                            name = f.name.trim(),
+                            colorHex = f.colorHex,
+                            createdAt = f.createdAt
+                        )
+                    )
+                    folderIdByNameLower[key] = newFId
+                    createdFoldersCount++
+                }
+            }
+
+            for (record in batch.notes) {
+                var targetFolderId: Long? = null
+                val folderName = record.folderName?.trim()
+                if (!folderName.isNullOrBlank()) {
+                    val key = folderName.lowercase()
+                    targetFolderId = folderIdByNameLower[key] ?: run {
+                        val color = FolderSwatchColors[folderIdByNameLower.size % FolderSwatchColors.size]
+                        val newFId = folderDao.insertFolder(
+                            FolderEntity(name = folderName, colorHex = color)
+                        )
+                        folderIdByNameLower[key] = newFId
+                        createdFoldersCount++
+                        newFId
+                    }
+                }
+
+                val normalizedTitle = com.example.service.DocumentFormatEngine.normalizeUtf8(record.title)
+                val normalizedContent = com.example.service.DocumentFormatEngine.normalizeUtf8(record.content)
+                val autoTags = if (prefs.autoOcrEnabled) {
+                    ocrEngine.extractKeywords(
+                        text = listOf(normalizedTitle, normalizedContent, record.ocrExtractedText)
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n"),
+                        entryType = record.type,
+                        url = record.url
+                    )
+                } else {
+                    emptyList()
+                }
+                val finalTags = (record.tags + autoTags)
+                    .map { com.example.service.DocumentFormatEngine.normalizeUtf8(it.trim()) }
+                    .filter { it.isNotBlank() }
+                    .distinctBy { it.lowercase() }
+                    .take(8)
+                    .joinToString(", ")
+
+                val tilt = ((abs(normalizedTitle.hashCode()) % 5) - 2) * 0.9f
+                val entry = ArchiveEntryEntity(
+                    type = record.type.name,
+                    title = normalizedTitle,
+                    content = normalizedContent,
+                    url = record.url,
+                    localFilePath = record.localFilePath,
+                    originalFileName = record.originalFileName,
+                    mimeType = record.mimeType,
+                    folderId = targetFolderId,
+                    tagsCsv = finalTags,
+                    ocrExtractedText = record.ocrExtractedText,
+                    ocrStatus = "DONE",
+                    isPinned = record.isPinned,
+                    isStarred = record.isStarred,
+                    isArchived = record.isArchived,
+                    isTrashed = record.isTrashed,
+                    trashedAt = record.trashedAt,
+                    isLocked = record.isLocked,
+                    reminderAt = record.reminderAt,
+                    noteColorIndex = importedEntriesCount % 6,
+                    boardOrder = nextOrder++,
+                    tiltDegrees = tilt,
+                    createdAt = record.createdAt,
+                    updatedAt = record.updatedAt
+                )
+                val insertedId = entryDao.insertEntry(entry)
+
+                val matchingRevs = batch.revisions.filter { it.legacyEntryId == record.legacyId }
+                if (matchingRevs.isEmpty()) {
+                    revisionDao.insertRevision(
+                        EntryRevisionEntity(
+                            entryId = insertedId,
+                            versionNumber = 1,
+                            title = entry.title,
+                            content = entry.content,
+                            tagsCsv = entry.tagsCsv,
+                            summary = "Imported from ${record.originalFileName ?: "file"}",
+                            createdAt = entry.createdAt
+                        )
+                    )
+                } else {
+                    matchingRevs.forEach { rev ->
+                        revisionDao.insertRevision(
+                            EntryRevisionEntity(
+                                entryId = insertedId,
+                                versionNumber = rev.versionNumber,
+                                title = rev.title,
+                                content = rev.content,
+                                tagsCsv = rev.tagsCsv,
+                                summary = rev.summary,
+                                createdAt = rev.createdAt
+                            )
+                        )
+                    }
+                }
+                importedEntriesCount++
+            }
+        }
+
+        NoteImportSummary(
+            importedEntries = importedEntriesCount,
+            createdFolders = createdFoldersCount
         )
-        return true
     }
 
     suspend fun setThemeMode(mode: BoardThemeMode) = prefsStore.setThemeMode(mode)
+
+    suspend fun setDarkMode(enabled: Boolean) = prefsStore.setDarkMode(enabled)
 
     suspend fun setAccentPalette(palette: AccentPalette) = prefsStore.setAccentPalette(palette)
 
@@ -374,15 +851,101 @@ class OmniSaveRepository(
 
     suspend fun setAutoCategorizeEnabled(enabled: Boolean) = prefsStore.setAutoCategorizeEnabled(enabled)
 
+    suspend fun addCustomTag(rawTag: String): String? = prefsStore.addCustomTag(rawTag)
+
+    suspend fun setAppLockSecret(
+        secret: String,
+        pinLength: Int = if (secret.length == 6) 6 else 4,
+        authType: AppLockAuthType = if (pinLength == 6) AppLockAuthType.PIN_6 else AppLockAuthType.PIN_4,
+        lockOnLaunch: Boolean = true,
+        immediateLock: Boolean = true
+    ) {
+        val salt = SecurityLockHelper.generateSaltBase64()
+        val hash = SecurityLockHelper.hashSecret(secret, salt)
+        prefsStore.setAppLockCredentials(
+            hash = hash,
+            salt = salt,
+            pinLength = if (authType == AppLockAuthType.PIN_6) 6 else 4,
+            authType = authType,
+            lockOnLaunch = lockOnLaunch,
+            immediateLock = immediateLock
+        )
+    }
+
+    suspend fun setAppLockOnLaunch(enabled: Boolean) = prefsStore.setAppLockOnLaunch(enabled)
+
+    suspend fun setAppLockImmediate(enabled: Boolean) = prefsStore.setAppLockImmediate(enabled)
+
+    suspend fun setAppLockScreenCaptureBlocked(enabled: Boolean) =
+        prefsStore.setAppLockScreenCaptureBlocked(enabled)
+
+    suspend fun setAppLockCooldownEnabled(enabled: Boolean) =
+        prefsStore.setAppLockCooldownEnabled(enabled)
+
+    suspend fun clearAppLock() = prefsStore.clearAppLock()
+
+    suspend fun verifyAppLock(candidate: String): Boolean {
+        val prefs = preferencesFlow.first()
+        return SecurityLockHelper.verifySecret(candidate, prefs.appLockSalt, prefs.appLockHash)
+    }
+
+    suspend fun verifyAppLockWithCooldown(
+        candidate: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): PinVerifyOutcome {
+        val prefs = preferencesFlow.first()
+        if (!prefs.appLockEnabled) {
+            return PinVerifyOutcome(success = true)
+        }
+        if (prefs.appLockCooldownEnabled) {
+            val activeLockSec = SecurityLockHelper.remainingCooldownSeconds(prefs.appLockoutUntilMs, nowMs)
+            if (activeLockSec > 0) {
+                return PinVerifyOutcome(
+                    success = false,
+                    failedAttempts = prefs.failedPinAttempts,
+                    lockoutSeconds = activeLockSec,
+                    remainingBeforeCooldown = 0
+                )
+            }
+        }
+        val matched = SecurityLockHelper.verifySecret(candidate, prefs.appLockSalt, prefs.appLockHash)
+        if (matched) {
+            prefsStore.resetPinFailureState()
+            return PinVerifyOutcome(success = true)
+        }
+        val (attempts, lockoutUntil) = prefsStore.recordFailedPinAttempt(nowMs)
+        val lockSec = if (prefs.appLockCooldownEnabled) {
+            SecurityLockHelper.remainingCooldownSeconds(lockoutUntil, nowMs)
+        } else {
+            0
+        }
+        val remaining = (SecurityLockHelper.MAX_ATTEMPTS_BEFORE_COOLDOWN - attempts).coerceAtLeast(0)
+        return PinVerifyOutcome(
+            success = false,
+            failedAttempts = attempts,
+            lockoutSeconds = lockSec,
+            remainingBeforeCooldown = remaining
+        )
+    }
+
     suspend fun importAndSetWallpaper(uri: Uri): Boolean {
+        val previousPath = preferencesFlow.first().customWallpaperPath
         val imported = fileVaultManager.importFromUri(uri, subfolder = "wallpapers") ?: return false
         prefsStore.setCustomWallpaperPath(imported.localPath)
+        if (!previousPath.isNullOrBlank() && previousPath != imported.localPath) {
+            fileVaultManager.deleteLocalFile(previousPath)
+        }
         return true
     }
 
     suspend fun clearCustomWallpaper() {
+        val prefs = preferencesFlow.first()
+        val previousPath = prefs.customWallpaperPath
         prefsStore.setCustomWallpaperPath(null)
-        prefsStore.setThemeMode(BoardThemeMode.DAYLIGHT_CORK)
+        prefsStore.setThemeMode(
+            if (prefs.isDarkMode) BoardThemeMode.HIGH_CONTRAST_DARK else BoardThemeMode.DAYLIGHT_CORK
+        )
+        fileVaultManager.deleteLocalFile(previousPath)
     }
 
     suspend fun exportFullBackupZip(destinationUri: Uri): Result<ZipBackupSummary> {

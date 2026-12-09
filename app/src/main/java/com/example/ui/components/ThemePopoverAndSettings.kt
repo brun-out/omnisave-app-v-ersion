@@ -8,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,21 +28,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.GridOn
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,9 +51,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,157 +65,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.PinVerifyOutcome
 import com.example.data.model.AccentPalette
+import com.example.data.model.AppLockAuthType
 import com.example.data.model.BoardThemeMode
 import com.example.data.model.WorkspacePreferences
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-@Composable
-fun ThemePopoverDropdown(
-    expanded: Boolean,
-    preferences: WorkspacePreferences,
-    onDismiss: () -> Unit,
-    onSelectThemeMode: (BoardThemeMode) -> Unit,
-    onSelectAccentPalette: (AccentPalette) -> Unit,
-    onTogglePureBlackOled: (Boolean) -> Unit,
-    onPickCustomWallpaper: () -> Unit,
-    onClearCustomWallpaper: () -> Unit
-) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        modifier = Modifier.width(280.dp)
-    ) {
-        Text(
-            text = "Pinboard Atmosphere",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-        )
-
-        DropdownMenuItem(
-            text = { Text("Daylight Corkboard") },
-            leadingIcon = { Icon(Icons.Filled.LightMode, contentDescription = null) },
-            trailingIcon = {
-                if (preferences.themeMode == BoardThemeMode.DAYLIGHT_CORK) {
-                    Icon(Icons.Filled.Check, contentDescription = null)
-                }
-            },
-            onClick = {
-                onSelectThemeMode(BoardThemeMode.DAYLIGHT_CORK)
-                onDismiss()
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("High-Contrast Dark") },
-            leadingIcon = { Icon(Icons.Filled.DarkMode, contentDescription = null) },
-            trailingIcon = {
-                if (preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK) {
-                    Icon(Icons.Filled.Check, contentDescription = null)
-                }
-            },
-            onClick = {
-                onSelectThemeMode(BoardThemeMode.HIGH_CONTRAST_DARK)
-                onDismiss()
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Pure Black OLED (#000)") },
-            trailingIcon = {
-                Switch(
-                    checked = preferences.pureBlackOled && preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK,
-                    onCheckedChange = { checked ->
-                        onTogglePureBlackOled(checked)
-                    }
-                )
-            },
-            onClick = {
-                val next = !(preferences.pureBlackOled && preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK)
-                onTogglePureBlackOled(next)
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Transparent Board") },
-            leadingIcon = { Icon(Icons.Filled.GridOn, contentDescription = null) },
-            trailingIcon = {
-                if (preferences.themeMode == BoardThemeMode.TRANSPARENT) {
-                    Icon(Icons.Filled.Check, contentDescription = null)
-                }
-            },
-            onClick = {
-                onSelectThemeMode(BoardThemeMode.TRANSPARENT)
-                onDismiss()
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Custom Wallpaper (+)") },
-            leadingIcon = { Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null) },
-            trailingIcon = {
-                if (preferences.themeMode == BoardThemeMode.CUSTOM_WALLPAPER) {
-                    Icon(Icons.Filled.Check, contentDescription = null)
-                }
-            },
-            onClick = {
-                onDismiss()
-                onPickCustomWallpaper()
-            }
-        )
-        if (!preferences.customWallpaperPath.isNullOrBlank()) {
-            DropdownMenuItem(
-                text = { Text("Remove Custom Wallpaper") },
-                leadingIcon = { Icon(Icons.Filled.Clear, contentDescription = null) },
-                onClick = {
-                    onClearCustomWallpaper()
-                    onDismiss()
-                }
-            )
-        }
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-        Text(
-            text = "Mihon Color Theme (${preferences.accentPalette.label})",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            AccentPalette.entries.forEach { palette ->
-                val isSelected = preferences.accentPalette == palette
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(palette.primaryHex))
-                        .border(
-                            width = if (isSelected) 2.5.dp else 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.White,
-                            shape = CircleShape
-                        )
-                        .clickable { onSelectAccentPalette(palette) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = palette.label,
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -222,11 +80,14 @@ fun SettingsScreen(
     preferences: WorkspacePreferences,
     entryCount: Int,
     folderCount: Int,
+    lockoutRemainingSeconds: Int,
     isExportingZip: Boolean,
+    isImportingNotes: Boolean,
     statusMessage: String?,
     onClearStatusMessage: () -> Unit,
     onBack: () -> Unit,
     onSelectThemeMode: (BoardThemeMode) -> Unit,
+    onToggleDarkMode: (Boolean) -> Unit,
     onSelectAccentPalette: (AccentPalette) -> Unit,
     onSetPureBlackOled: (Boolean) -> Unit,
     onSetPreferNativeApps: (Boolean) -> Unit,
@@ -234,9 +95,22 @@ fun SettingsScreen(
     onClearWallpaper: () -> Unit,
     onSetAutoOcr: (Boolean) -> Unit,
     onSetAutoCategorize: (Boolean) -> Unit,
+    onSaveAppLockCredential: (secret: String, authType: AppLockAuthType) -> Unit,
+    onSetAppLockOnLaunch: (Boolean) -> Unit,
+    onSetAppLockImmediate: (Boolean) -> Unit,
+    onSetAppLockScreenCaptureBlocked: (Boolean) -> Unit,
+    onSetAppLockCooldownEnabled: (Boolean) -> Unit,
+    onRemoveAppLock: (String, (PinVerifyOutcome) -> Unit) -> Unit,
+    onLockVaultNow: () -> Unit,
+    onImportNotesUris: (List<Uri>) -> Unit,
     onExportZipToUri: (Uri) -> Unit
 ) {
     BackHandler(onBack = onBack)
+
+    val suppressPickerLock = LocalPickerLockSuppressor.current
+    var showSetupAppLockDialog by remember { mutableStateOf(false) }
+    var showRemoveAppLockDialog by remember { mutableStateOf(false) }
+    val activeAccentColor = Color(preferences.accentPalette.primaryHex)
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusMessage) {
@@ -256,6 +130,12 @@ fun SettingsScreen(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) onExportZipToUri(uri)
+    }
+
+    val noteImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) onImportNotesUris(uris)
     }
 
     Scaffold(
@@ -278,56 +158,91 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Theme & Pinboard Background Section
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(16.dp)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                    RoundedCornerShape(16.dp)
+                )
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Pinboard Background & Theme", style = MaterialTheme.typography.titleMedium)
+                    Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
-                    BoardThemeMode.entries.forEach { mode ->
-                        val isSelected = preferences.themeMode == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                    else MaterialTheme.colorScheme.surface
-                                )
-                                .clickable {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Dark Mode", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Works with Custom Wallpaper via dark glass layer.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.isDarkMode,
+                            onCheckedChange = onToggleDarkMode,
+                            modifier = Modifier.testTag("settings_dark_mode_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pure OLED Black (#000000)", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text(
+                                "True #000000 surfaces with crisp hairline borders.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.pureBlackOled,
+                            onCheckedChange = onSetPureBlackOled,
+                            modifier = Modifier.testTag("settings_oled_switch")
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    // Compact Pinboard Background selector + wallpaper upload
+                    Text("Pinboard Background", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        BoardThemeMode.entries.forEach { mode ->
+                            val isSelected = preferences.themeMode == mode
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
                                     if (mode == BoardThemeMode.CUSTOM_WALLPAPER && preferences.customWallpaperPath.isNullOrBlank()) {
+                                        suppressPickerLock()
                                         wallpaperPicker.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
                                     } else {
                                         onSelectThemeMode(mode)
                                     }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                },
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) }
                             )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Selected theme",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
                         }
                     }
 
@@ -337,6 +252,7 @@ fun SettingsScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
+                                suppressPickerLock()
                                 wallpaperPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
@@ -357,79 +273,361 @@ fun SettingsScreen(
                     }
 
                     HorizontalDivider()
+
+                    // Single consolidated inline Color Themes swatch bar (compact so App Lock appears right below)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Pure Black OLED Dark Mode", style = MaterialTheme.typography.bodyLarge)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Palette,
+                                contentDescription = null,
+                                tint = activeAccentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                "True #000000 canvas and crisp hairline borders inspired by Mihon.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Color Themes",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("settings_color_themes_header")
                             )
                         }
-                        Switch(
-                            checked = preferences.pureBlackOled,
-                            onCheckedChange = onSetPureBlackOled,
-                            modifier = Modifier.testTag("settings_oled_switch")
+                        Text(
+                            text = "${preferences.accentPalette.label} (${preferences.accentPalette.hexLabel})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = activeAccentColor,
+                            fontWeight = FontWeight.Bold
                         )
                     }
 
-                    HorizontalDivider()
-                    Text("Color Theme (Mihon Palettes & Accents)", style = MaterialTheme.typography.titleSmall)
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AccentPalette.entries.forEach { palette ->
                             val picked = preferences.accentPalette == palette
-                            Row(
+                            val swatchColor = Color(palette.primaryHex)
+                            Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (picked) Color(palette.primaryHex).copy(alpha = 0.2f)
-                                        else MaterialTheme.colorScheme.surface
-                                    )
+                                    .background(swatchColor)
                                     .border(
-                                        width = if (picked) 1.5.dp else 1.dp,
-                                        color = if (picked) Color(palette.primaryHex) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                        width = if (picked) 3.dp else 1.5.dp,
+                                        color = if (picked) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.7f),
                                         shape = CircleShape
                                     )
                                     .clickable { onSelectAccentPalette(palette) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    .testTag("color_theme_${palette.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(palette.primaryHex))
-                                )
-                                Text(
-                                    text = palette.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal
-                                )
+                                if (picked) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "${palette.label} selected",
+                                        tint = Color(palette.onPrimaryHex),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Smart Link Redirection Section
+            // Built-in App Lock & Password Section — placed immediately below Theme Changer
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(16.dp)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .testTag("settings_app_lock_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("App Lock & Password", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (preferences.appLockEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surface
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (preferences.appLockEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    shape = CircleShape
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    !preferences.appLockEnabled -> "OFF"
+                                    preferences.appLockAuthType == AppLockAuthType.PASSWORD -> "ACTIVE • PASSWORD"
+                                    else -> "ACTIVE • ${preferences.appLockPinLength}-DIGIT PIN"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (preferences.appLockEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (preferences.appLockEnabled) {
+                            "Offline salted protection is active for OmniSave launch, app switching, and locked notes."
+                        } else {
+                            "Set a 4-digit PIN, 6-digit PIN, or custom password stored securely on your device."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { showSetupAppLockDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_setup_applock_btn")
+                        ) {
+                            Text(if (preferences.appLockEnabled) "Change PIN / Password" else "Set PIN or Password")
+                        }
+                        if (preferences.appLockEnabled) {
+                            OutlinedButton(
+                                onClick = { showRemoveAppLockDialog = true },
+                                modifier = Modifier.testTag("settings_disable_applock_btn")
+                            ) {
+                                Text("Disable")
+                            }
+                        }
+                    }
+
+                    if (preferences.appLockEnabled) {
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Lock Immediately on App Exit", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Automatically re-lock as soon as you switch apps or turn off the screen.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.appLockImmediate,
+                                onCheckedChange = onSetAppLockImmediate,
+                                modifier = Modifier.testTag("settings_applock_immediate_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Require Lock on Launch", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Prompt for your ${preferences.appLockAuthType.label.lowercase()} whenever OmniSave starts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.appLockOnLaunch,
+                                onCheckedChange = onSetAppLockOnLaunch,
+                                modifier = Modifier.testTag("settings_applock_launch_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Block Screenshots & Recents Preview", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Hide notes from system screenshots, screen recordings, and app-switcher thumbnails.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.appLockScreenCaptureBlocked,
+                                onCheckedChange = onSetAppLockScreenCaptureBlocked,
+                                modifier = Modifier.testTag("settings_screen_capture_block_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Failed-Attempt Retry Cooldown", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Enforce a 30s+ security cooldown after 5 consecutive wrong guesses.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.appLockCooldownEnabled,
+                                onCheckedChange = onSetAppLockCooldownEnabled,
+                                modifier = Modifier.testTag("settings_applock_cooldown_switch")
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onLockVaultNow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_lock_vault_now_btn")
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Lock Vault Now")
+                        }
+                    }
+                }
+            }
+
+            // Structured Note Import & Full ZIP Backup Section
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                    RoundedCornerShape(16.dp)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Export & Import Backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Bundle all $entryCount archive items, $folderCount folders, revision histories, UTF-8 Markdown exports, images, and PDFs into a single .zip file.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            suppressPickerLock()
+                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                            zipCreateLauncher.launch("OmniSave_Backup_$stamp.zip")
+                        },
+                        enabled = !isExportingZip,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_full_zip_btn")
+                    ) {
+                        if (isExportingZip) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Exporting ZIP Backup...")
+                        } else {
+                            Icon(Icons.Filled.Archive, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Export Full Backup (.zip)")
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Text(
+                        text = "Import structured .md (YAML frontmatter), .pdf, .txt, .docx / .doc, .json, or .zip archives preserving UTF-8 Bengali & English titles, tables, tags, and folders.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            suppressPickerLock()
+                            noteImportLauncher.launch(
+                                arrayOf(
+                                    "text/markdown",
+                                    "text/plain",
+                                    "application/pdf",
+                                    "application/msword",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    "application/json",
+                                    "application/zip",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        enabled = !isImportingNotes,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_import_notes_btn")
+                    ) {
+                        if (isImportingNotes) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Importing Files...")
+                        } else {
+                            Icon(Icons.Filled.FileUpload, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Import (.md, .pdf, .txt, .docx, .zip)")
+                        }
+                    }
+                }
+            }
+
+            // Smart Link Redirection & OCR Section
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                    RoundedCornerShape(16.dp)
+                )
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Smart Link Redirection", style = MaterialTheme.typography.titleMedium)
+                    Text("Links, OCR & Organization", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -438,7 +636,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Prefer Native Apps", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "Deep-link YouTube, Pinterest, and supported URLs into native apps first, falling back to browser if unavailable.",
+                                "Deep-link YouTube, Pinterest, Facebook, Wikipedia, and supported URLs into native apps first, falling back smoothly to your browser.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -449,19 +647,9 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("settings_prefer_native_switch")
                         )
                     }
-                }
-            }
 
-            // Automation & Smart Tagging Section
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("OCR & Organization", style = MaterialTheme.typography.titleMedium)
+                    HorizontalDivider()
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -504,49 +692,28 @@ fun SettingsScreen(
                 }
             }
 
-            // One-Click Full Data Backup (.zip) Section
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Full Data Backup (.zip)", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Bundle all $entryCount archive items, $folderCount folders, revision histories, UTF-8 Markdown exports, images, and PDFs into a single portable .zip file.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = {
-                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                            zipCreateLauncher.launch("OmniSave_Backup_$stamp.zip")
-                        },
-                        enabled = !isExportingZip,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("export_full_zip_btn")
-                    ) {
-                        if (isExportingZip) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Bundling ZIP Archive...")
-                        } else {
-                            Icon(Icons.Filled.Archive, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("One-Click Full Data Backup (.zip)")
-                        }
-                    }
-                }
-            }
-
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showSetupAppLockDialog) {
+        ConfigureAppLockDialog(
+            isUpdatingExisting = preferences.appLockEnabled,
+            initialAuthType = preferences.appLockAuthType,
+            initialPinLength = preferences.appLockPinLength,
+            onDismiss = { showSetupAppLockDialog = false },
+            onConfirmCredential = onSaveAppLockCredential
+        )
+    }
+
+    if (showRemoveAppLockDialog) {
+        RemoveAppLockDialog(
+            authType = preferences.appLockAuthType,
+            pinLength = preferences.appLockPinLength,
+            lockoutRemainingSeconds = lockoutRemainingSeconds,
+            cooldownEnabled = preferences.appLockCooldownEnabled,
+            onDismiss = { showRemoveAppLockDialog = false },
+            onVerifyAndRemove = onRemoveAppLock
+        )
     }
 }

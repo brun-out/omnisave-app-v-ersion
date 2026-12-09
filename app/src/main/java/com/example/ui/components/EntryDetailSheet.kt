@@ -5,22 +5,26 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,40 +35,58 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -78,14 +100,24 @@ import com.example.data.local.ArchiveEntryEntity
 import com.example.data.local.EntryRevisionEntity
 import com.example.data.local.FolderEntity
 import com.example.data.model.EntryType
+import com.example.data.model.MonographSelfDestructMode
+import com.example.service.DocumentFormatEngine
+import com.example.service.ExportDocumentFormat
 import com.example.service.FileVaultManager
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalOmniSaveBoardPalette
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private enum class MarkdownEditorMode(val label: String) {
+    EDIT("Edit"),
+    PREVIEW("Preview"),
+    SPLIT("Split")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -94,12 +126,23 @@ fun EntryDetailDialog(
     folders: List<FolderEntity>,
     revisionsFlow: Flow<List<EntryRevisionEntity>>,
     fileVaultManager: FileVaultManager,
+    statusMessage: String?,
+    onClearStatusMessage: () -> Unit,
     onClose: () -> Unit,
     onSaveEdit: (title: String, content: String, tags: List<String>, folderId: Long?) -> Unit,
     onRestoreRevision: (EntryRevisionEntity) -> Unit,
     onTogglePin: () -> Unit,
     onToggleStar: () -> Unit,
-    onDelete: () -> Unit,
+    onToggleLock: () -> Unit,
+    onSetReminder: (Long?) -> Unit,
+    onPublishMonograph: (passwordEnabled: Boolean, password: String, selfDestructMode: MonographSelfDestructMode) -> Unit,
+    onUpdateMonograph: (title: String, content: String, tags: List<String>, folderId: Long?) -> Unit,
+    onUnpublishMonograph: () -> Unit,
+    onPreviewMonograph: () -> Unit,
+    onToggleArchive: () -> Unit,
+    onMoveToTrash: () -> Unit,
+    onRestoreFromTrash: () -> Unit,
+    onDeleteForever: () -> Unit,
     onOpenUrlInNewWindow: (String) -> Unit,
     onRefreshLinkPreview: () -> Unit,
     onMessage: (String) -> Unit
@@ -107,18 +150,64 @@ fun EntryDetailDialog(
     BackHandler(onBack = onClose)
 
     val context = LocalContext.current
+    val suppressPickerLock = LocalPickerLockSuppressor.current
+    val scope = rememberCoroutineScope()
     val palette = LocalOmniSaveBoardPalette.current
     val entryType = EntryType.fromName(entry.type)
     val revisions by revisionsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    var editableTitle by remember(entry.id, entry.title, entry.updatedAt) { mutableStateOf(entry.title) }
-    var editableContent by remember(entry.id, entry.content, entry.updatedAt) { mutableStateOf(entry.content) }
-    var editableTags by remember(entry.id, entry.tagsCsv, entry.updatedAt) { mutableStateOf(entry.tagsCsv) }
-    var editableFolderId by remember(entry.id, entry.folderId) { mutableStateOf(entry.folderId) }
+    LaunchedEffect(statusMessage) {
+        if (!statusMessage.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(statusMessage)
+            onClearStatusMessage()
+        }
+    }
+
+    var editableTitle by remember(entry.id) { mutableStateOf(entry.title) }
+    var editableContent by remember(entry.id) { mutableStateOf(entry.content) }
+    var editableTags by remember(entry.id) { mutableStateOf(entry.tagsCsv) }
+    var editableFolderId by remember(entry.id) { mutableStateOf(entry.folderId) }
     var folderMenuExpanded by remember { mutableStateOf(false) }
+
+    var editorMode by remember(entry.id) {
+        mutableStateOf(
+            if (entryType == EntryType.MARKDOWN || editableContent.contains("| ---")) {
+                MarkdownEditorMode.SPLIT
+            } else {
+                MarkdownEditorMode.EDIT
+            }
+        )
+    }
+    var showInsertTableDialog by remember { mutableStateOf(false) }
+    var showExportMenu by remember { mutableStateOf(false) }
+    var pendingExportFormat by remember { mutableStateOf(ExportDocumentFormat.MARKDOWN) }
 
     var previewRevision by remember { mutableStateOf<EntryRevisionEntity?>(null) }
     var showHistory by remember { mutableStateOf(false) }
+    var showMonographConfig by remember { mutableStateOf(false) }
+    var showReminderPicker by remember { mutableStateOf(false) }
+
+    val exportDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        if (uri != null) {
+            val tags = editableTags.split(",").map { it.trim().removePrefix("#") }.filter { it.isNotBlank() }
+            scope.launch {
+                val res = DocumentFormatEngine.exportEntryToUri(
+                    context = context,
+                    entry = entry,
+                    currentTitle = editableTitle,
+                    currentContent = editableContent,
+                    currentTags = tags,
+                    format = pendingExportFormat,
+                    destinationUri = uri
+                )
+                res.onSuccess { label -> onMessage("Exported as $label") }
+                    .onFailure { err -> onMessage("Export failed: ${err.message ?: "Error"}") }
+            }
+        }
+    }
 
     val pdfPages by produceState<List<Bitmap>>(initialValue = emptyList(), entry.localFilePath, entry.type) {
         if (entryType == EntryType.PDF && !entry.localFilePath.isNullOrBlank()) {
@@ -128,14 +217,18 @@ fun EntryDetailDialog(
 
     val dateFormatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
 
-    Surface(
+    Scaffold(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+    ) { scaffoldPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(scaffoldPadding)
                 .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
         ) {
             // Top bar with Back on left + Compact Copy & Share corner toolbar on right
             Row(
@@ -157,38 +250,58 @@ fun EntryDetailDialog(
                     }
                     Text(
                         text = entryType.displayLabel,
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
-                // Compact corner toolbar: Pin, Star, Copy, Share
+                // Compact corner toolbar: Lock, Star, Pin, Copy, Share
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     tonalElevation = 2.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
+                            onClick = onToggleLock,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("detail_lock_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (entry.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                contentDescription = if (entry.isLocked) "Unlock note" else "Lock note",
+                                tint = if (entry.isLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        IconButton(
                             onClick = onToggleStar,
-                            modifier = Modifier.testTag("detail_star_btn")
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("detail_star_btn")
                         ) {
                             Icon(
                                 imageVector = if (entry.isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
                                 contentDescription = "Toggle Star",
-                                tint = if (entry.isStarred) palette.starGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (entry.isStarred) palette.starGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
                             onClick = onTogglePin,
-                            modifier = Modifier.testTag("detail_pin_btn")
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("detail_pin_btn")
                         ) {
                             Icon(
                                 imageVector = if (entry.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                                 contentDescription = "Toggle Pin",
-                                tint = if (entry.isPinned) palette.pushpinColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (entry.isPinned) palette.pushpinColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
@@ -201,17 +314,54 @@ fun EntryDetailDialog(
                                         appendLine(entry.ocrExtractedText)
                                     }
                                 }.trim()
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("OmniSave", textToCopy))
+                                copyToClipboard(context, "OmniSave", textToCopy)
                                 onMessage("Copied to clipboard")
                             },
-                            modifier = Modifier.testTag("detail_copy_btn")
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("detail_copy_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ContentCopy,
                                 contentDescription = "Copy entry text",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
                             )
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showExportMenu = true },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("detail_export_menu_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FileDownload,
+                                    contentDescription = "Export note (MD, PDF, TXT, DOCX)",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showExportMenu,
+                                onDismissRequest = { showExportMenu = false }
+                            ) {
+                                ExportDocumentFormat.entries.forEach { format ->
+                                    DropdownMenuItem(
+                                        text = { Text("Export ${format.label}") },
+                                        onClick = {
+                                            pendingExportFormat = format
+                                            showExportMenu = false
+                                            val safeName = editableTitle
+                                                .ifBlank { "omnisave_note" }
+                                                .replace(Regex("[^\\p{L}\\p{M}\\p{N}._-]"), "_")
+                                                .take(40)
+                                            suppressPickerLock()
+                                            exportDocumentLauncher.launch("$safeName.${format.extension}")
+                                        }
+                                    )
+                                }
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -220,15 +370,19 @@ fun EntryDetailDialog(
                                     entry = entry,
                                     currentTitle = editableTitle,
                                     currentContent = editableContent,
-                                    fileVaultManager = fileVaultManager
+                                    fileVaultManager = fileVaultManager,
+                                    onError = onMessage
                                 )
                             },
-                            modifier = Modifier.testTag("detail_share_btn")
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("detail_share_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Share,
                                 contentDescription = "Share entry",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -244,6 +398,164 @@ fun EntryDetailDialog(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Monograph Publishing Panel (Pre-Publish Trigger OR Post-Publish Controls)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            if (!entry.monographUrl.isNullOrBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                            RoundedCornerShape(14.dp)
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (!entry.monographUrl.isNullOrBlank()) "Published Monograph" else "Monograph Publishing",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (!entry.monographUrl.isNullOrBlank()) {
+                                IconButton(
+                                    onClick = { showMonographConfig = true },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Filled.Settings, contentDescription = "Monograph settings", modifier = Modifier.size(17.dp))
+                                }
+                            }
+                        }
+
+                        val publishedUrl = entry.monographUrl
+                        if (publishedUrl.isNullOrBlank()) {
+                            Text(
+                                text = "Publish this entry as a clean shareable Monograph with optional password protection and self-destruct rules.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { showMonographConfig = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("detail_publish_monograph_btn")
+                            ) {
+                                Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Publish as Monograph")
+                            }
+                        } else {
+                            Text(
+                                text = publishedUrl,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("monograph_published_url_text")
+                            )
+                            val mode = MonographSelfDestructMode.fromName(entry.monographSelfDestructMode)
+                            val badges = buildList {
+                                if (!entry.monographPasswordHash.isNullOrBlank()) add("Password Protected")
+                                if (mode != MonographSelfDestructMode.NONE) add(mode.label)
+                            }
+                            if (badges.isNotEmpty()) {
+                                Text(
+                                    text = badges.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        copyToClipboard(context, "Monograph URL", publishedUrl)
+                                        onMessage("Monograph link copied")
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("monograph_copy_link_btn")
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Copy Link", style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, editableTitle)
+                                            putExtra(Intent.EXTRA_TEXT, "$editableTitle\n$publishedUrl")
+                                        }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(shareIntent, "Share Monograph"))
+                                        }.onFailure {
+                                            onMessage("No share app available")
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("monograph_share_btn")
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Share", style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val tags = editableTags.split(",").map { it.trim().removePrefix("#") }.filter { it.isNotBlank() }
+                                        onUpdateMonograph(editableTitle, editableContent, tags, editableFolderId)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("monograph_update_btn")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Update", style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = onPreviewMonograph,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("monograph_preview_btn")
+                                ) {
+                                    Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Preview", style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = onUnpublishMonograph,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("monograph_unpublish_btn")
+                                ) {
+                                    Icon(Icons.Filled.LinkOff, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Unpublish", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Media / Link Preview Block
                 if (entryType == EntryType.IMAGE && !entry.localFilePath.isNullOrBlank() && File(entry.localFilePath).exists()) {
                     AsyncImage(
@@ -351,7 +663,7 @@ fun EntryDetailDialog(
                     }
                 }
 
-                // Editable UTF-8 Fields (Title, Folder, Content, Tags)
+                // Editable UTF-8 Fields (Title, Folder, Reminder, Content, Tags)
                 OutlinedTextField(
                     value = editableTitle,
                     onValueChange = { editableTitle = it },
@@ -361,57 +673,138 @@ fun EntryDetailDialog(
                         .testTag("detail_title_input")
                 )
 
-                // Folder Selector
-                Box {
-                    val folderName = editableFolderId?.let { id ->
-                        folders.firstOrNull { it.id == id }?.name
-                    } ?: "Unfiled"
-                    OutlinedButton(
-                        onClick = { folderMenuExpanded = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Folder: $folderName", modifier = Modifier.weight(1f))
-                    }
-                    DropdownMenu(
-                        expanded = folderMenuExpanded,
-                        onDismissRequest = { folderMenuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Unfiled") },
-                            onClick = {
-                                editableFolderId = null
-                                folderMenuExpanded = false
-                            }
-                        )
-                        folders.forEach { folder ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        val folderName = editableFolderId?.let { id ->
+                            folders.firstOrNull { it.id == id }?.name
+                        } ?: "Unfiled"
+                        OutlinedButton(
+                            onClick = { folderMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(folderName, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
+                        DropdownMenu(
+                            expanded = folderMenuExpanded,
+                            onDismissRequest = { folderMenuExpanded = false }
+                        ) {
                             DropdownMenuItem(
-                                text = { Text(folder.name) },
+                                text = { Text("Unfiled") },
                                 onClick = {
-                                    editableFolderId = folder.id
+                                    editableFolderId = null
                                     folderMenuExpanded = false
                                 }
                             )
+                            folders.forEach { folder ->
+                                DropdownMenuItem(
+                                    text = { Text(folder.name) },
+                                    onClick = {
+                                        editableFolderId = folder.id
+                                        folderMenuExpanded = false
+                                    }
+                                )
+                            }
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showReminderPicker = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("detail_reminder_btn")
+                    ) {
+                        Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = entry.reminderAt?.let { dateFormatter.format(Date(it)) } ?: "Set Reminder",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
-                OutlinedTextField(
-                    value = editableContent,
-                    onValueChange = { editableContent = it },
-                    label = { Text("Content / Markdown / AI Chat / Notes") },
-                    minLines = 5,
-                    maxLines = 14,
-                    textStyle = if (entryType == EntryType.MARKDOWN || entryType == EntryType.PROMPT) {
-                        MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily)
-                    } else {
-                        MaterialTheme.typography.bodyMedium
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_content_input")
-                )
+                // Markdown & Table Studio Controls (Edit | Preview | Split + Insert Table)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MarkdownEditorMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = editorMode == mode,
+                                onClick = { editorMode = mode },
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier.testTag("detail_md_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showInsertTableDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("detail_insert_table_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.TableChart,
+                                contentDescription = "Insert Markdown table",
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("+ Table", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    if (editorMode == MarkdownEditorMode.EDIT || editorMode == MarkdownEditorMode.SPLIT) {
+                        OutlinedTextField(
+                            value = editableContent,
+                            onValueChange = { editableContent = it },
+                            label = { Text("Content / Markdown / Tables (UTF-8)") },
+                            minLines = if (editorMode == MarkdownEditorMode.SPLIT) 4 else 6,
+                            maxLines = if (editorMode == MarkdownEditorMode.SPLIT) 10 else 16,
+                            textStyle = if (entryType == EntryType.MARKDOWN || entryType == EntryType.PROMPT || editableContent.contains("| ---")) {
+                                MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily)
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_content_input")
+                        )
+                    }
+
+                    if (editorMode == MarkdownEditorMode.PREVIEW || editorMode == MarkdownEditorMode.SPLIT) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, palette.hairlineBorderColor, RoundedCornerShape(12.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Rendered Markdown & Table Preview",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                MarkdownRichPreview(markdown = editableContent)
+                            }
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = editableTags,
@@ -454,7 +847,6 @@ fun EntryDetailDialog(
                     }
                 }
 
-                // OCR Extracted Text section
                 if (entry.ocrExtractedText.isNotBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -479,7 +871,6 @@ fun EntryDetailDialog(
                     }
                 }
 
-                // Version Control History & One-Click Restore
                 if (showHistory) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -490,15 +881,9 @@ fun EntryDetailDialog(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Revision History",
-                                style = MaterialTheme.typography.titleSmall
-                            )
+                            Text("Revision History", style = MaterialTheme.typography.titleSmall)
                             if (revisions.isEmpty()) {
-                                Text(
-                                    text = "No revisions recorded yet.",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                Text("No revisions recorded yet.", style = MaterialTheme.typography.bodySmall)
                             } else {
                                 revisions.forEach { rev ->
                                     val isPreviewing = previewRevision?.id == rev.id
@@ -534,7 +919,12 @@ fun EntryDetailDialog(
                                                     )
                                                 }
                                                 TextButton(
-                                                    onClick = { onRestoreRevision(rev) },
+                                                    onClick = {
+                                                        editableTitle = rev.title
+                                                        editableContent = rev.content
+                                                        editableTags = rev.tagsCsv
+                                                        onRestoreRevision(rev)
+                                                    },
                                                     modifier = Modifier.testTag("restore_version_${rev.versionNumber}")
                                                 ) {
                                                     Icon(
@@ -571,25 +961,109 @@ fun EntryDetailDialog(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_delete_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Delete Entry", color = MaterialTheme.colorScheme.error)
+                // Archive & Trash Lifecycle Row
+                if (entry.isTrashed) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onRestoreFromTrash,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Restore")
+                        }
+                        OutlinedButton(
+                            onClick = onDeleteForever,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Delete Forever", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onToggleArchive,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_archive_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (entry.isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (entry.isArchived) "Unarchive" else "Archive")
+                        }
+                        OutlinedButton(
+                            onClick = onMoveToTrash,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_delete_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Move to Trash", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
                 Spacer(Modifier.height(24.dp))
             }
         }
     }
+
+    if (showMonographConfig) {
+        MonographPublishDialog(
+            entry = entry,
+            onDismiss = { showMonographConfig = false },
+            onPublish = onPublishMonograph
+        )
+    }
+
+    if (showReminderPicker) {
+        ReminderPickerDialog(
+            currentReminderAt = entry.reminderAt,
+            onDismiss = { showReminderPicker = false },
+            onSetReminder = onSetReminder
+        )
+    }
+
+    if (showInsertTableDialog) {
+        InsertMarkdownTableDialog(
+            onDismiss = { showInsertTableDialog = false },
+            onInsertTable = { tableMarkdown ->
+                editableContent = buildString {
+                    val trimmed = editableContent.trimEnd()
+                    if (trimmed.isNotEmpty()) {
+                        append(trimmed)
+                        append("\n\n")
+                    }
+                    append(tableMarkdown)
+                }
+                if (editorMode == MarkdownEditorMode.EDIT) {
+                    editorMode = MarkdownEditorMode.SPLIT
+                }
+            }
+        )
+    }
+}
+
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 private fun shareArchiveEntry(
@@ -597,7 +1071,8 @@ private fun shareArchiveEntry(
     entry: ArchiveEntryEntity,
     currentTitle: String,
     currentContent: String,
-    fileVaultManager: FileVaultManager
+    fileVaultManager: FileVaultManager,
+    onError: (String) -> Unit
 ) {
     val localPath = entry.localFilePath
     if (!localPath.isNullOrBlank()) {
@@ -612,13 +1087,18 @@ private fun shareArchiveEntry(
                 }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(sendIntent, "Share via OmniSave"))
+            runCatching {
+                context.startActivity(Intent.createChooser(sendIntent, "Share via OmniSave"))
+            }.onFailure {
+                onError("No share app available")
+            }
             return
         }
     }
 
     val payload = buildString {
         if (currentTitle.isNotBlank()) appendLine(currentTitle)
+        if (!entry.monographUrl.isNullOrBlank()) appendLine(entry.monographUrl)
         if (!entry.url.isNullOrBlank()) appendLine(entry.url)
         if (currentContent.isNotBlank()) {
             appendLine()
@@ -631,5 +1111,9 @@ private fun shareArchiveEntry(
         putExtra(Intent.EXTRA_SUBJECT, currentTitle)
         putExtra(Intent.EXTRA_TEXT, payload)
     }
-    context.startActivity(Intent.createChooser(sendIntent, "Share via OmniSave"))
+    runCatching {
+        context.startActivity(Intent.createChooser(sendIntent, "Share via OmniSave"))
+    }.onFailure {
+        onError("No share app available")
+    }
 }

@@ -16,6 +16,7 @@ import com.example.data.model.WorkspacePreferences
 data class OmniSaveBoardPalette(
     val isDark: Boolean,
     val isPureBlackOled: Boolean,
+    val isWallpaperDarkGlass: Boolean,
     val accentPalette: AccentPalette,
     val themeMode: BoardThemeMode,
     val threadColor: Color,
@@ -24,14 +25,17 @@ data class OmniSaveBoardPalette(
     val cardTextPrimary: Color,
     val cardTextSecondary: Color,
     val stickyColors: List<Color>,
-    val frostedCardAlpha: Float
+    val frostedCardAlpha: Float,
+    val surfaceGlassColor: Color,
+    val hairlineBorderColor: Color
 )
 
 val LocalOmniSaveBoardPalette = staticCompositionLocalOf {
     OmniSaveBoardPalette(
         isDark = false,
         isPureBlackOled = false,
-        accentPalette = AccentPalette.TERRACOTTA_CRIMSON,
+        isWallpaperDarkGlass = false,
+        accentPalette = AccentPalette.PURE_RED,
         themeMode = BoardThemeMode.DAYLIGHT_CORK,
         threadColor = ThreadCrimson,
         pushpinColor = PushpinCrimson,
@@ -46,7 +50,9 @@ val LocalOmniSaveBoardPalette = staticCompositionLocalOf {
             StickyKraftLight,
             StickyLavenderLight
         ),
-        frostedCardAlpha = 1f
+        frostedCardAlpha = 1f,
+        surfaceGlassColor = DaylightSurface.copy(alpha = 0.94f),
+        hairlineBorderColor = DaylightOutline.copy(alpha = 0.6f)
     )
 }
 
@@ -55,148 +61,90 @@ fun OmniSaveTheme(
     preferences: WorkspacePreferences,
     content: @Composable () -> Unit
 ) {
-    val isDark = preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK
-    val isOled = isDark && preferences.pureBlackOled
+    // Decoupled dark mode ensures Custom Wallpaper preserves Dark Mode cleanly
+    val isDark = preferences.isDarkMode || preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK
+    val isWallpaperActive = preferences.themeMode == BoardThemeMode.CUSTOM_WALLPAPER &&
+        !preferences.customWallpaperPath.isNullOrBlank()
+    val isWallpaperDarkGlass = isDark && isWallpaperActive
+    val isOled = isDark && preferences.pureBlackOled && !isWallpaperDarkGlass
+
     val palette = preferences.accentPalette
     val accentPrimary = Color(palette.primaryHex)
+    val accentOnPrimary = Color(palette.onPrimaryHex)
     val accentSecondary = Color(palette.secondaryHex)
     val threadBase = Color(palette.threadHex)
 
     val colorScheme = if (isDark) {
-        when (palette) {
-            AccentPalette.TOKYO_NIGHT -> darkColorScheme(
-                primary = TokyoNightPrimary,
-                onPrimary = TokyoNightBg,
-                primaryContainer = TokyoNightPrimary.copy(alpha = 0.22f),
-                onPrimaryContainer = TokyoNightOnSurface,
-                secondary = TokyoNightSecondary,
-                onSecondary = TokyoNightBg,
-                secondaryContainer = if (isOled) OledSurfaceVariant else TokyoNightSurfaceVariant,
-                onSecondaryContainer = TokyoNightOnSurface,
-                background = if (isOled) OledPureBlack else TokyoNightBg,
-                onBackground = TokyoNightOnSurface,
-                surface = if (isOled) OledPureBlack else TokyoNightSurface,
-                onSurface = TokyoNightOnSurface,
-                surfaceVariant = if (isOled) OledSurfaceVariant else TokyoNightSurfaceVariant,
-                onSurfaceVariant = TokyoNightSecondaryText,
-                outline = if (isOled) OledOutline else TokyoNightOutline
-            )
-            AccentPalette.MONOCHROME -> darkColorScheme(
-                primary = MonochromeFrost,
-                onPrimary = MonochromeInk,
-                primaryContainer = Color(0xFF333333),
-                onPrimaryContainer = MonochromeFrost,
-                secondary = Color(0xFFBDBDBD),
-                onSecondary = MonochromeInk,
-                secondaryContainer = if (isOled) OledSurfaceVariant else MonochromeDarkVariant,
-                onSecondaryContainer = MonochromeFrost,
-                background = if (isOled) OledPureBlack else MonochromeDarkBase,
-                onBackground = MonochromeFrost,
-                surface = if (isOled) OledPureBlack else MonochromeDarkSurface,
-                onSurface = MonochromeFrost,
-                surfaceVariant = if (isOled) OledSurfaceVariant else MonochromeDarkVariant,
-                onSurfaceVariant = Color(0xFFB5B5B5),
-                outline = if (isOled) OledOutline else Color(0xFF424242)
-            )
-            else -> darkColorScheme(
-                primary = accentPrimary.copy(alpha = 0.94f),
-                onPrimary = Color.White,
-                primaryContainer = accentPrimary.copy(alpha = 0.25f),
-                onPrimaryContainer = Color(0xFFFFDAD6),
-                secondary = accentSecondary,
-                onSecondary = Color.White,
-                secondaryContainer = if (isOled) OledSurfaceVariant else DarkSlateVariant,
-                onSecondaryContainer = DarkOnSurface,
-                background = if (isOled) OledPureBlack else DarkSlateBase,
-                onBackground = DarkOnSurface,
-                surface = if (isOled) OledPureBlack else DarkSlateSurface,
-                onSurface = DarkOnSurface,
-                surfaceVariant = if (isOled) OledSurfaceVariant else DarkSlateVariant,
-                onSurfaceVariant = Color(0xFFB8C2D1),
-                outline = if (isOled) OledOutline else DarkOutline
-            )
-        }
+        darkColorScheme(
+            primary = accentPrimary,
+            onPrimary = accentOnPrimary,
+            primaryContainer = accentPrimary.copy(alpha = 0.24f),
+            onPrimaryContainer = DarkOnSurface,
+            secondary = accentSecondary,
+            onSecondary = accentOnPrimary,
+            secondaryContainer = when {
+                isWallpaperDarkGlass -> WallpaperDarkGlass
+                isOled -> OledSurfaceVariant
+                else -> DarkSlateVariant
+            },
+            onSecondaryContainer = DarkOnSurface,
+            background = if (isOled || isWallpaperDarkGlass) OledPureBlack else DarkSlateBase,
+            onBackground = DarkOnSurface,
+            surface = when {
+                isWallpaperDarkGlass -> WallpaperDarkGlass
+                isOled -> OledPureBlack
+                else -> DarkSlateSurface
+            },
+            onSurface = DarkOnSurface,
+            surfaceVariant = when {
+                isWallpaperDarkGlass -> Color(0xCC121216)
+                isOled -> OledSurfaceVariant
+                else -> DarkSlateVariant
+            },
+            onSurfaceVariant = Color(0xFFD0D6E0),
+            outline = when {
+                isWallpaperDarkGlass -> WallpaperDarkGlassBorder
+                isOled -> OledOutline
+                else -> DarkOutline
+            }
+        )
     } else {
-        when (palette) {
-            AccentPalette.MONOCHROME -> lightColorScheme(
-                primary = MonochromeInk,
-                onPrimary = Color.White,
-                primaryContainer = MonochromeLightVariant,
-                onPrimaryContainer = MonochromeInk,
-                secondary = Color(0xFF525252),
-                onSecondary = Color.White,
-                secondaryContainer = MonochromeLightVariant,
-                onSecondaryContainer = MonochromeInk,
-                background = MonochromeLightSurface,
-                onBackground = MonochromeInk,
-                surface = MonochromeLightSurface,
-                onSurface = MonochromeInk,
-                surfaceVariant = MonochromeLightVariant,
-                onSurfaceVariant = Color(0xFF555555),
-                outline = Color(0xFFC4C4C4)
-            )
-            AccentPalette.TOKYO_NIGHT -> lightColorScheme(
-                primary = Color(0xFF3D59A1),
-                onPrimary = Color.White,
-                primaryContainer = Color(0xFFD9E2FF),
-                onPrimaryContainer = Color(0xFF1A1B26),
-                secondary = Color(0xFF7847BD),
-                onSecondary = Color.White,
-                secondaryContainer = Color(0xFFECE6FA),
-                onSecondaryContainer = Color(0xFF1A1B26),
-                background = DaylightSurface,
-                onBackground = DaylightOnSurface,
-                surface = DaylightSurface,
-                onSurface = DaylightOnSurface,
-                surfaceVariant = DaylightSurfaceVariant,
-                onSurfaceVariant = Color(0xFF494D64),
-                outline = DaylightOutline
-            )
-            else -> lightColorScheme(
-                primary = accentPrimary,
-                onPrimary = Color.White,
-                primaryContainer = accentPrimary.copy(alpha = 0.14f),
-                onPrimaryContainer = accentPrimary,
-                secondary = accentSecondary,
-                onSecondary = Color.White,
-                secondaryContainer = DaylightSurfaceVariant,
-                onSecondaryContainer = DaylightOnSurface,
-                background = DaylightSurface,
-                onBackground = DaylightOnSurface,
-                surface = DaylightSurface,
-                onSurface = DaylightOnSurface,
-                surfaceVariant = DaylightSurfaceVariant,
-                onSurfaceVariant = Color(0xFF5A4E44),
-                outline = DaylightOutline
-            )
-        }
+        lightColorScheme(
+            primary = accentPrimary,
+            onPrimary = accentOnPrimary,
+            primaryContainer = accentPrimary.copy(alpha = 0.14f),
+            onPrimaryContainer = DaylightOnSurface,
+            secondary = accentSecondary,
+            onSecondary = accentOnPrimary,
+            secondaryContainer = DaylightSurfaceVariant,
+            onSecondaryContainer = DaylightOnSurface,
+            background = DaylightSurface,
+            onBackground = DaylightOnSurface,
+            surface = DaylightSurface,
+            onSurface = DaylightOnSurface,
+            surfaceVariant = DaylightSurfaceVariant,
+            onSurfaceVariant = Color(0xFF5A4E44),
+            outline = DaylightOutline
+        )
     }
 
     val boardPalette = if (isDark) {
         val darkStickies = when {
+            isWallpaperDarkGlass -> listOf(
+                Color(0xDE262012),
+                Color(0xDE14261C),
+                Color(0xDE142232),
+                Color(0xDE29151E),
+                Color(0xDE241D16),
+                Color(0xDE1E182F)
+            )
             isOled -> listOf(
-                OledElevatedSurface,
-                Color(0xFF101318),
-                Color(0xFF0E1412),
-                Color(0xFF161015),
-                Color(0xFF14120D),
-                Color(0xFF12101A)
-            )
-            palette == AccentPalette.MONOCHROME -> listOf(
-                Color(0xFF1E1E1E),
-                Color(0xFF242424),
-                Color(0xFF1A1A1A),
-                Color(0xFF282828),
-                Color(0xFF202020),
-                Color(0xFF262626)
-            )
-            palette == AccentPalette.TOKYO_NIGHT -> listOf(
-                TokyoNightSurface,
-                Color(0xFF1F2335),
-                Color(0xFF222A3E),
-                Color(0xFF29253B),
-                Color(0xFF24283B),
-                Color(0xFF272B42)
+                Color(0xFF201B0F),
+                Color(0xFF122119),
+                Color(0xFF121E2B),
+                Color(0xFF24141C),
+                Color(0xFF1F1914),
+                Color(0xFF1B152A)
             )
             else -> listOf(
                 StickyButterDark,
@@ -210,53 +158,57 @@ fun OmniSaveTheme(
         OmniSaveBoardPalette(
             isDark = true,
             isPureBlackOled = isOled,
+            isWallpaperDarkGlass = isWallpaperDarkGlass,
             accentPalette = palette,
             themeMode = preferences.themeMode,
-            threadColor = if (palette == AccentPalette.TOKYO_NIGHT) Color(0xFFF7768E) else ThreadCrimsonBright,
-            pushpinColor = if (palette == AccentPalette.TOKYO_NIGHT) Color(0xFFF7768E) else PushpinCrimson,
-            starGold = if (palette == AccentPalette.MONOCHROME) MonochromeFrost else Color(0xFFFFCA28),
-            cardTextPrimary = if (palette == AccentPalette.TOKYO_NIGHT) TokyoNightOnSurface else DarkOnSurface,
-            cardTextSecondary = if (palette == AccentPalette.TOKYO_NIGHT) TokyoNightSecondaryText else Color(0xFFB8C2D1),
+            threadColor = threadBase,
+            pushpinColor = accentPrimary,
+            starGold = Color(0xFFFFCA28),
+            cardTextPrimary = Color(0xFFF5F7FA),
+            cardTextSecondary = Color(0xFFD5DCE6),
             stickyColors = darkStickies,
-            frostedCardAlpha = 0.98f
+            frostedCardAlpha = if (isWallpaperDarkGlass) 0.90f else 1f,
+            surfaceGlassColor = when {
+                isWallpaperDarkGlass -> WallpaperDarkGlass
+                isOled -> Color(0xFF0E1015)
+                else -> DarkSlateSurface.copy(alpha = 0.96f)
+            },
+            hairlineBorderColor = when {
+                isWallpaperDarkGlass -> WallpaperDarkGlassBorder
+                isOled -> OledOutline
+                else -> Color(0xFF424C60)
+            }
         )
     } else {
-        val alpha = when (preferences.themeMode) {
-            BoardThemeMode.TRANSPARENT -> 0.84f
+        val cardAlpha = when (preferences.themeMode) {
+            BoardThemeMode.TRANSPARENT -> 0.86f
             BoardThemeMode.CUSTOM_WALLPAPER -> 0.92f
             else -> 1f
         }
-        val lightStickies = if (palette == AccentPalette.MONOCHROME) {
-            listOf(
-                Color(0xFFFFFFFF),
-                Color(0xFFF4F4F4),
-                Color(0xFFEBEBEB),
-                Color(0xFFF8F8F8),
-                Color(0xFFEEEEEE),
-                Color(0xFFF2F2F2)
-            )
-        } else {
-            listOf(
+        OmniSaveBoardPalette(
+            isDark = false,
+            isPureBlackOled = false,
+            isWallpaperDarkGlass = false,
+            accentPalette = palette,
+            themeMode = preferences.themeMode,
+            threadColor = threadBase,
+            pushpinColor = accentPrimary,
+            starGold = PushpinBrass,
+            cardTextPrimary = DaylightOnSurface,
+            cardTextSecondary = Color(0xFF5A4E44),
+            stickyColors = listOf(
                 StickyButterLight,
                 StickyMintLight,
                 StickySkyLight,
                 StickyBlushLight,
                 StickyKraftLight,
                 StickyLavenderLight
-            )
-        }
-        OmniSaveBoardPalette(
-            isDark = false,
-            isPureBlackOled = false,
-            accentPalette = palette,
-            themeMode = preferences.themeMode,
-            threadColor = threadBase,
-            pushpinColor = if (palette == AccentPalette.MONOCHROME) MonochromeInk else PushpinCrimson,
-            starGold = PushpinBrass,
-            cardTextPrimary = DaylightOnSurface,
-            cardTextSecondary = Color(0xFF5A4E44),
-            stickyColors = lightStickies,
-            frostedCardAlpha = alpha
+            ),
+            frostedCardAlpha = cardAlpha,
+            surfaceGlassColor = DaylightSurface.copy(
+                alpha = if (isWallpaperActive || preferences.themeMode == BoardThemeMode.TRANSPARENT) 0.88f else 0.95f
+            ),
+            hairlineBorderColor = DaylightOutline.copy(alpha = 0.65f)
         )
     }
 

@@ -18,6 +18,9 @@ interface FolderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFolder(folder: FolderEntity): Long
 
+    @Query("UPDATE folders SET name = :name, colorHex = :colorHex WHERE id = :folderId")
+    suspend fun updateFolder(folderId: Long, name: String, colorHex: Long)
+
     @Query("DELETE FROM folders WHERE id = :folderId")
     suspend fun deleteFolderById(folderId: Long)
 }
@@ -60,8 +63,29 @@ interface ArchiveEntryDao {
     @Query("UPDATE archive_entries SET folderId = NULL WHERE folderId = :folderId")
     suspend fun clearFolderFromEntries(folderId: Long)
 
+    @Query("UPDATE archive_entries SET folderId = :toFolderId, updatedAt = :updatedAt WHERE folderId = :fromFolderId")
+    suspend fun reassignFolderEntries(fromFolderId: Long, toFolderId: Long, updatedAt: Long)
+
     @Query("DELETE FROM archive_entries WHERE id = :entryId")
     suspend fun deleteEntryById(entryId: Long)
+
+    @Query("DELETE FROM archive_entries WHERE isTrashed = 1")
+    suspend fun emptyTrash()
+
+    @Query(
+        """
+        UPDATE archive_entries
+        SET monographId = NULL,
+            monographUrl = NULL,
+            monographPasswordHash = NULL,
+            monographSelfDestructMode = NULL,
+            monographExpiresAt = NULL,
+            monographPublishedAt = NULL,
+            updatedAt = :now
+        WHERE monographExpiresAt IS NOT NULL AND monographExpiresAt <= :now
+        """
+    )
+    suspend fun expireDueMonographs(now: Long): Int
 }
 
 @Dao

@@ -49,7 +49,18 @@ data class ArchiveEntryEntity(
     val offsetY: Float = 0f,
     val tiltDegrees: Float = 0f,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val reminderAt: Long? = null,
+    val isArchived: Boolean = false,
+    val isTrashed: Boolean = false,
+    val trashedAt: Long? = null,
+    val isLocked: Boolean = false,
+    val monographId: String? = null,
+    val monographUrl: String? = null,
+    val monographPasswordHash: String? = null,
+    val monographSelfDestructMode: String? = null,
+    val monographExpiresAt: Long? = null,
+    val monographPublishedAt: Long? = null
 )
 
 @Entity(

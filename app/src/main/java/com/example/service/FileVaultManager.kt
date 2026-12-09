@@ -41,7 +41,7 @@ class FileVaultManager(private val context: Context) {
                     }
                 }
             }
-            val safeName = displayName.replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
+            val safeName = displayName.replace(Regex("[^\\p{L}\\p{M}\\p{N}._-]"), "_")
             val targetDir = File(vaultRoot, subfolder).apply { mkdirs() }
             val destFile = File(targetDir, "${UUID.randomUUID().toString().take(8)}_$safeName")
             resolver.openInputStream(uri)?.use { input ->

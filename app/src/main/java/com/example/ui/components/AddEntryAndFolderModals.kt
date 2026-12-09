@@ -25,24 +25,31 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,8 +60,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.ArchiveEntryEntity
 import com.example.data.local.FolderEntity
+import com.example.data.local.ProjectMergeEntity
 import com.example.data.model.EntryType
 import com.example.ui.theme.FolderSwatchColors
 import com.example.ui.theme.LocalOmniSaveBoardPalette
@@ -156,6 +167,7 @@ fun AddEntryModal(
     ) -> Unit
 ) {
     val palette = LocalOmniSaveBoardPalette.current
+    val suppressPickerLock = LocalPickerLockSuppressor.current
     var selectedType by remember { mutableStateOf(initialEntryType) }
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
@@ -251,6 +263,7 @@ fun AddEntryModal(
                 if (selectedType == EntryType.IMAGE) {
                     OutlinedButton(
                         onClick = {
+                            suppressPickerLock()
                             imagePicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
@@ -267,10 +280,20 @@ fun AddEntryModal(
                     val mimeFilter = when (selectedType) {
                         EntryType.PDF -> arrayOf("application/pdf")
                         EntryType.MARKDOWN -> arrayOf("text/markdown", "text/plain", "*/*")
-                        else -> arrayOf("*/*")
+                        else -> arrayOf(
+                            "text/plain",
+                            "text/markdown",
+                            "application/pdf",
+                            "application/msword",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            "*/*"
+                        )
                     }
                     OutlinedButton(
-                        onClick = { documentPicker.launch(mimeFilter) },
+                        onClick = {
+                            suppressPickerLock()
+                            documentPicker.launch(mimeFilter)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("pick_document_btn")
@@ -378,7 +401,6 @@ fun AddEntryModal(
                                         .dropLast(if (tagsInput.endsWith(",")) 0 else 1)
                                         .map { it.trim() }
                                         .filter { it.isNotBlank() }
-                                    val prefix = tagsInput.substringBeforeLast(",", "").trim()
                                     val merged = if (tagsInput.contains(",") && !tagsInput.endsWith(",")) {
                                         (existing + suggestion).distinctBy { it.lowercase() }
                                     } else {
@@ -464,6 +486,387 @@ fun AddEntryModal(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun FolderMergeDialog(
+    folders: List<FolderEntity>,
+    entries: List<ArchiveEntryEntity>,
+    merges: List<ProjectMergeEntity>,
+    onDismiss: () -> Unit,
+    onCombineMultipleFolders: (
+        selectedFolderIds: List<Long>,
+        targetFolderId: Long?,
+        newMergedFolderName: String?,
+        newMergedFolderColorHex: Long,
+        deleteSourcesAfterMerge: Boolean
+    ) -> Unit,
+    onLinkMultipleFolders: (folderIds: List<Long>) -> Unit,
+    onUnlinkRedThread: (mergeId: Long) -> Unit,
+    onOpenNewFolder: () -> Unit
+) {
+    val palette = LocalOmniSaveBoardPalette.current
+    var combineMode by remember { mutableStateOf(true) }
+    var selectedIds by remember {
+        mutableStateOf(
+            folders.take(2).map { it.id }.toSet()
+        )
+    }
+    var createNewTargetFolder by remember { mutableStateOf(false) }
+    var newTargetName by remember { mutableStateOf("") }
+    var newTargetColor by remember { mutableStateOf(FolderSwatchColors.first()) }
+    var chosenExistingTargetId by remember {
+        mutableStateOf(folders.firstOrNull()?.id)
+    }
+    LaunchedEffect(folders) {
+        val validIds = folders.map { it.id }.toSet()
+        selectedIds = selectedIds.filter { it in validIds }.toSet()
+        if (chosenExistingTargetId != null && chosenExistingTargetId !in validIds) {
+            chosenExistingTargetId = selectedIds.firstOrNull() ?: folders.firstOrNull()?.id
+        }
+    }
+    var targetMenuExpanded by remember { mutableStateOf(false) }
+    var deleteSourcesAfterMerge by remember { mutableStateOf(true) }
+
+    val selectedFolders = remember(folders, selectedIds) {
+        folders.filter { it.id in selectedIds }
+    }
+    val resolvedExistingTarget = remember(selectedFolders, chosenExistingTargetId) {
+        selectedFolders.firstOrNull { it.id == chosenExistingTargetId } ?: selectedFolders.firstOrNull()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text("Merge Multiple Folders") },
+        text = {
+            if (folders.size < 2) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "You currently have ${folders.size} folder(s). Create at least 2 folders to combine multiple folders or link projects with red threads.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onOpenNewFolder()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("+ Create Folder")
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = combineMode,
+                            onClick = { combineMode = true },
+                            label = { Text("Combine Notes") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("merge_mode_combine_chip")
+                        )
+                        FilterChip(
+                            selected = !combineMode,
+                            onClick = { combineMode = false },
+                            label = { Text("Red Thread Link") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("merge_mode_thread_chip")
+                        )
+                    }
+
+                    Text(
+                        text = if (combineMode) {
+                            "Select 2 or more folders below to merge all their items into one destination folder."
+                        } else {
+                            "Select 2 or more folders to visually link their pinned items together with red threads."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Select Folders (${selectedFolders.size} chosen)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { selectedIds = folders.map { it.id }.toSet() },
+                                modifier = Modifier.testTag("merge_select_all_btn")
+                            ) {
+                                Text("All")
+                            }
+                            TextButton(
+                                onClick = { selectedIds = emptySet() },
+                                modifier = Modifier.testTag("merge_clear_all_btn")
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, palette.hairlineBorderColor, RoundedCornerShape(10.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            folders.forEach { folder ->
+                                val isChecked = folder.id in selectedIds
+                                val itemCount = entries.count { !it.isTrashed && it.folderId == folder.id }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedIds = if (isChecked) selectedIds - folder.id else selectedIds + folder.id
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("merge_folder_checkbox_${folder.id}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            selectedIds = if (checked) selectedIds + folder.id else selectedIds - folder.id
+                                        }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(folder.colorHex))
+                                    )
+                                    Text(
+                                        text = folder.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "$itemCount",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (combineMode) {
+                        HorizontalDivider()
+                        Text("Destination Folder", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = !createNewTargetFolder,
+                                onClick = { createNewTargetFolder = false },
+                                label = { Text("Keep Existing") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = createNewTargetFolder,
+                                onClick = { createNewTargetFolder = true },
+                                label = { Text("New Folder") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("merge_create_new_target_chip")
+                            )
+                        }
+
+                        if (createNewTargetFolder) {
+                            OutlinedTextField(
+                                value = newTargetName,
+                                onValueChange = { newTargetName = it },
+                                label = { Text("Merged folder name") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("merge_new_folder_name_input")
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FolderSwatchColors.forEach { hex ->
+                                    val picked = hex == newTargetColor
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(hex))
+                                            .border(
+                                                width = if (picked) 2.dp else 1.dp,
+                                                color = if (picked) MaterialTheme.colorScheme.onSurface else Color.White,
+                                                shape = CircleShape
+                                            )
+                                            .clickable { newTargetColor = hex },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (picked) {
+                                            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (selectedFolders.isNotEmpty()) {
+                            Box {
+                                OutlinedButton(
+                                    onClick = { targetMenuExpanded = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("merge_target_folder_btn")
+                                ) {
+                                    resolvedExistingTarget?.let {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(it.colorHex))
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Text(
+                                        text = resolvedExistingTarget?.name ?: "Select Destination",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = targetMenuExpanded,
+                                    onDismissRequest = { targetMenuExpanded = false }
+                                ) {
+                                    selectedFolders.forEach { folder ->
+                                        DropdownMenuItem(
+                                            text = { Text(folder.name) },
+                                            onClick = {
+                                                chosenExistingTargetId = folder.id
+                                                targetMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Delete merged source folders",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = deleteSourcesAfterMerge,
+                                onCheckedChange = { deleteSourcesAfterMerge = it },
+                                modifier = Modifier.testTag("merge_delete_source_switch")
+                            )
+                        }
+                    } else if (merges.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(
+                            text = "Active Red-Thread Links",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.threadColor
+                        )
+                        merges.forEach { merge ->
+                            val nameA = folders.firstOrNull { it.id == merge.folderAId }?.name ?: "?"
+                            val nameB = folders.firstOrNull { it.id == merge.folderBId }?.name ?: "?"
+                            Surface(
+                                color = palette.threadColor.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "$nameA ↔ $nameB",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { onUnlinkRedThread(merge.id) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LinkOff,
+                                            contentDescription = "Unlink",
+                                            tint = palette.threadColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (folders.size >= 2) {
+                val hasEnoughFolders = selectedFolders.size >= 2
+                val validTarget = if (!combineMode) true else if (createNewTargetFolder) newTargetName.isNotBlank() else resolvedExistingTarget != null
+                Button(
+                    onClick = {
+                        val ids = selectedFolders.map { it.id }
+                        if (combineMode) {
+                            onCombineMultipleFolders(
+                                ids,
+                                if (createNewTargetFolder) null else resolvedExistingTarget?.id,
+                                if (createNewTargetFolder) newTargetName.trim() else null,
+                                newTargetColor,
+                                deleteSourcesAfterMerge
+                            )
+                        } else {
+                            onLinkMultipleFolders(ids)
+                        }
+                        onDismiss()
+                    },
+                    enabled = hasEnoughFolders && validTarget,
+                    modifier = Modifier.testTag("confirm_folder_merge_dialog_btn")
+                ) {
+                    Text(
+                        if (combineMode) "Merge ${selectedFolders.size} Folders"
+                        else "Link ${selectedFolders.size} Folders"
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

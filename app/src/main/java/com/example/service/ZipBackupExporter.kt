@@ -72,6 +72,10 @@ class ZipBackupExporter(private val context: Context) {
                             put("ocrExtractedText", e.ocrExtractedText)
                             put("isPinned", e.isPinned)
                             put("isStarred", e.isStarred)
+                            put("isArchived", e.isArchived)
+                            put("isTrashed", e.isTrashed)
+                            put("isLocked", e.isLocked)
+                            put("reminderAt", e.reminderAt)
                             put("createdAt", e.createdAt)
                             put("updatedAt", e.updatedAt)
                         })
@@ -98,13 +102,11 @@ class ZipBackupExporter(private val context: Context) {
 
             context.contentResolver.openOutputStream(destinationUri)?.use { rawOut ->
                 ZipOutputStream(rawOut).use { zip ->
-                    // 1. Write UTF-8 JSON manifest
                     zip.putNextEntry(ZipEntry("omnisave_manifest.json"))
                     zip.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
                     zip.closeEntry()
 
-                    // 2. Write UTF-8 Markdown exports for each entry
-                    entries.forEach { entry ->
+                    entries.filter { !it.isTrashed }.forEach { entry ->
                         val safeTitle = entry.title
                             .ifBlank { "entry_${entry.id}" }
                             .replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
@@ -115,15 +117,20 @@ class ZipBackupExporter(private val context: Context) {
                             usedZipPaths.add(notePath)
                         }
                         val mdBody = buildString {
+                            appendLine("---")
+                            appendLine("title: \"${entry.title.replace("\"", "'")}\"")
+                            appendLine("type: ${entry.type}")
+                            if (entry.tagsCsv.isNotBlank()) appendLine("tags: [${entry.tagsCsv}]")
+                            appendLine("pinned: ${entry.isPinned}")
+                            appendLine("starred: ${entry.isStarred}")
+                            appendLine("createdAt: ${entry.createdAt}")
+                            appendLine("---")
+                            appendLine()
                             appendLine("# ${entry.title}")
                             appendLine()
-                            appendLine("- Type: ${entry.type}")
                             if (!entry.url.isNullOrBlank()) appendLine("- URL: ${entry.url}")
-                            if (entry.tagsCsv.isNotBlank()) appendLine("- Tags: ${entry.tagsCsv}")
-                            appendLine("- Pinned: ${entry.isPinned} | Starred: ${entry.isStarred}")
                             appendLine()
                             if (entry.content.isNotBlank()) {
-                                appendLine("## Content")
                                 appendLine(entry.content)
                                 appendLine()
                             }
@@ -136,7 +143,6 @@ class ZipBackupExporter(private val context: Context) {
                         zip.write(mdBody.toByteArray(Charsets.UTF_8))
                         zip.closeEntry()
 
-                        // 3. Bundle binary attachment if present
                         val localPath = entry.localFilePath
                         if (!localPath.isNullOrBlank()) {
                             val file = File(localPath)

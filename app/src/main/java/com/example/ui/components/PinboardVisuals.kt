@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,18 +28,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -74,56 +84,169 @@ import com.example.R
 import com.example.data.local.ArchiveEntryEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.ProjectMergeEntity
-import com.example.data.model.AccentPalette
 import com.example.data.model.BoardThemeMode
 import com.example.data.model.EntryType
 import com.example.data.model.WorkspacePreferences
 import com.example.service.FileVaultManager
 import com.example.ui.theme.CorkWarmEdge
 import com.example.ui.theme.DarkSlateBase
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalOmniSaveBoardPalette
-import com.example.ui.theme.MonochromeDarkBase
 import com.example.ui.theme.OledPureBlack
 import com.example.ui.theme.SilkscreenFontFamily
-import com.example.ui.theme.TokyoNightBg
 import com.example.ui.theme.TransparentGridDark
 import com.example.ui.theme.TransparentGridLight
+import com.example.ui.theme.WallpaperDarkGlass
 import java.io.File
 import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 @Composable
-fun OmniSaveBrandSticker(
-    modifier: Modifier = Modifier
+fun OmniSaveFloppyLogo(
+    modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    onAccentColor: Color = MaterialTheme.colorScheme.onPrimary
 ) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(accentColor)
+            .border(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), RoundedCornerShape(7.dp))
+    ) {
+        // Chamfered top-right floppy corner notch & bottom grip slots
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            // Upper bay recess
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.24f),
+                topLeft = Offset(w * 0.20f, 0f),
+                size = androidx.compose.ui.geometry.Size(w * 0.56f, h * 0.38f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+            )
+            // Metallic sliding shutter
+            drawRoundRect(
+                color = Color(0xFFD8DEE9),
+                topLeft = Offset(w * 0.30f, 0f),
+                size = androidx.compose.ui.geometry.Size(w * 0.44f, h * 0.36f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f, 3f)
+            )
+            // Shutter slot cutout
+            drawRoundRect(
+                color = accentColor.copy(alpha = 0.85f),
+                topLeft = Offset(w * 0.56f, h * 0.06f),
+                size = androidx.compose.ui.geometry.Size(w * 0.12f, h * 0.24f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f, 2f)
+            )
+            // Corner write-protect holes (bottom left & right)
+            drawRect(
+                color = Color(0xFF141824),
+                topLeft = Offset(w * 0.09f, h * 0.84f),
+                size = androidx.compose.ui.geometry.Size(w * 0.08f, h * 0.08f)
+            )
+            drawRect(
+                color = Color(0xFF141824),
+                topLeft = Offset(w * 0.83f, h * 0.84f),
+                size = androidx.compose.ui.geometry.Size(w * 0.08f, h * 0.08f)
+            )
+        }
+        // Infinity emblem (replaces any background numbers)
+        Text(
+            text = "∞",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp)
+            ),
+            color = Color(0xFF141824),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 14.dp, top = 1.dp)
+        )
+        // Center cream/gold retro sticker with pixel-font "OmniSave" label
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 5.dp, vertical = 4.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color(0xFFFFF8E1))
+                .border(0.75.dp, Color(0xFF141824).copy(alpha = 0.25f), RoundedCornerShape(3.dp)),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(accentColor.copy(alpha = 0.72f))
+            )
+            Text(
+                text = "Omni",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = SilkscreenFontFamily,
+                    fontSize = androidx.compose.ui.unit.TextUnit(7.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+                    lineHeight = androidx.compose.ui.unit.TextUnit(9f, androidx.compose.ui.unit.TextUnitType.Sp),
+                    letterSpacing = androidx.compose.ui.unit.TextUnit(0f, androidx.compose.ui.unit.TextUnitType.Sp)
+                ),
+                maxLines = 1,
+                color = Color(0xFF141824),
+                modifier = Modifier.padding(vertical = 1.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun OmniSaveBrandSticker(
+    modifier: Modifier = Modifier,
+    showFolderBadge: Boolean = false
+) {
+    val accentColor = MaterialTheme.colorScheme.primary
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_omnisave_sticker),
-            contentDescription = "OmniSave retro floppy disk logo",
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(8.dp)),
-            contentScale = ContentScale.Fit
-        )
-        Column {
+        OmniSaveFloppyLogo(accentColor = accentColor)
+        Column(modifier = Modifier.weight(1f, fill = false)) {
             Text(
                 text = "OmniSave",
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontFamily = SilkscreenFontFamily,
                     fontWeight = FontWeight.Normal
                 ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "∞ PINBOARD VAULT",
+                text = "∞ RETRO ARCHIVE",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = accentColor
             )
+        }
+        if (showFolderBadge) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accentColor.copy(alpha = 0.16f))
+                    .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Folder,
+                    contentDescription = "Folder vault",
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -133,66 +256,60 @@ fun PinboardBackgroundLayer(
     preferences: WorkspacePreferences,
     modifier: Modifier = Modifier
 ) {
+    val isDark = preferences.isDarkMode || preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK
     Box(modifier = modifier.fillMaxSize()) {
         when (preferences.themeMode) {
-            BoardThemeMode.DAYLIGHT_CORK -> {
-                Image(
-                    painter = painterResource(id = R.drawable.img_corkboard_texture_1796735839594),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    CorkWarmEdge.copy(alpha = 0.28f)
-                                )
+            BoardThemeMode.CUSTOM_WALLPAPER -> {
+                val path = preferences.customWallpaperPath
+                if (!path.isNullOrBlank() && File(path).exists()) {
+                    val blurMod = if (isDark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Modifier.blur(6.dp)
+                    } else {
+                        Modifier
+                    }
+                    AsyncImage(
+                        model = File(path),
+                        contentDescription = "Custom pinboard wallpaper",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(blurMod),
+                        contentScale = ContentScale.Crop
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Color.Black.copy(alpha = if (isDark) 0.34f else 0.12f)
                             )
-                        )
-                )
+                    )
+                } else {
+                    DefaultBoardLayer(isDark = isDark, pureBlackOled = preferences.pureBlackOled)
+                }
             }
             BoardThemeMode.HIGH_CONTRAST_DARK -> {
-                val bgBase = when {
-                    preferences.pureBlackOled -> OledPureBlack
-                    preferences.accentPalette == AccentPalette.TOKYO_NIGHT -> TokyoNightBg
-                    preferences.accentPalette == AccentPalette.MONOCHROME -> MonochromeDarkBase
-                    else -> DarkSlateBase
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(bgBase)
-                )
-                if (!preferences.pureBlackOled) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val step = 28.dp.toPx()
-                        val dotColor = Color.White.copy(alpha = 0.08f)
-                        var y = step / 2f
-                        while (y < size.height) {
-                            var x = step / 2f
-                            while (x < size.width) {
-                                drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(x, y))
-                                x += step
-                            }
-                            y += step
-                        }
-                    }
-                }
+                DarkBoardLayer(pureBlackOled = preferences.pureBlackOled)
             }
             BoardThemeMode.TRANSPARENT -> {
+                if (isDark) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(if (preferences.pureBlackOled) OledPureBlack else DarkSlateBase)
+                    )
+                }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cell = 20.dp.toPx()
                     val cols = (size.width / cell).toInt() + 1
                     val rows = (size.height / cell).toInt() + 1
                     for (r in 0..rows) {
                         for (c in 0..cols) {
-                            val color = if ((r + c) % 2 == 0) TransparentGridLight else TransparentGridDark
+                            val color = if (isDark) {
+                                if ((r + c) % 2 == 0) Color(0xFF14171F) else Color(0xFF0A0C10)
+                            } else {
+                                if ((r + c) % 2 == 0) TransparentGridLight else TransparentGridDark
+                            }
                             drawRect(
-                                color = color.copy(alpha = 0.55f),
+                                color = color.copy(alpha = if (isDark) 0.85f else 0.55f),
                                 topLeft = Offset(c * cell, r * cell),
                                 size = androidx.compose.ui.geometry.Size(cell, cell)
                             )
@@ -200,28 +317,62 @@ fun PinboardBackgroundLayer(
                     }
                 }
             }
-            BoardThemeMode.CUSTOM_WALLPAPER -> {
-                val path = preferences.customWallpaperPath
-                if (!path.isNullOrBlank() && File(path).exists()) {
-                    AsyncImage(
-                        model = File(path),
-                        contentDescription = "Custom pinboard wallpaper",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
+            BoardThemeMode.DAYLIGHT_CORK -> {
+                DefaultBoardLayer(isDark = isDark, pureBlackOled = preferences.pureBlackOled)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultBoardLayer(
+    isDark: Boolean,
+    pureBlackOled: Boolean
+) {
+    if (isDark) {
+        DarkBoardLayer(pureBlackOled = pureBlackOled)
+    } else {
+        Image(
+            painter = painterResource(id = R.drawable.img_corkboard_texture_1796735839594),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            CorkWarmEdge.copy(alpha = 0.28f)
+                        )
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.14f))
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_corkboard_texture_1796735839594),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
+                )
+        )
+    }
+}
+
+@Composable
+private fun DarkBoardLayer(pureBlackOled: Boolean) {
+    val bgBase = if (pureBlackOled) OledPureBlack else DarkSlateBase
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgBase)
+    )
+    if (!pureBlackOled) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = 28.dp.toPx()
+            val dotColor = Color.White.copy(alpha = 0.08f)
+            var y = step / 2f
+            while (y < size.height) {
+                var x = step / 2f
+                while (x < size.width) {
+                    drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(x, y))
+                    x += step
                 }
+                y += step
             }
         }
     }
@@ -238,14 +389,12 @@ fun RedThreadOverlay(
     val boardPalette = LocalOmniSaveBoardPalette.current
     if (merges.isEmpty() || entries.size < 2) return
 
-    // Build pairs of pinned items connected by merged folders
     val mergedPairs = remember(entries, merges) {
         val pairs = mutableListOf<Pair<Long, Long>>()
         merges.forEach { merge ->
             val groupA = entries.filter { it.isPinned && it.folderId == merge.folderAId }
             val groupB = entries.filter { it.isPinned && it.folderId == merge.folderBId }
             if (groupA.isNotEmpty() && groupB.isNotEmpty()) {
-                // Connect nearest representatives so visual threads remain crisp and uncluttered
                 groupA.forEachIndexed { idx, a ->
                     val b = groupB[idx % groupB.size]
                     pairs.add(a.id to b.id)
@@ -276,7 +425,6 @@ fun RedThreadOverlay(
             val sag = max(24f, kotlin.math.abs(start.x - end.x) * 0.14f)
             val control = Offset(midX, max(start.y, end.y) + sag)
 
-            // Shadow string
             val shadowPath = Path().apply {
                 moveTo(start.x, start.y + 4f)
                 quadraticTo(control.x, control.y + 6f, end.x, end.y + 4f)
@@ -287,7 +435,6 @@ fun RedThreadOverlay(
                 style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // Primary twisted red thread
             val threadPath = Path().apply {
                 moveTo(start.x, start.y)
                 quadraticTo(control.x, control.y, end.x, end.y)
@@ -302,7 +449,6 @@ fun RedThreadOverlay(
                 )
             )
 
-            // Anchor knots at each pushpin
             drawCircle(color = threadColor, radius = 4.5.dp.toPx(), center = start)
             drawCircle(color = threadColor, radius = 4.5.dp.toPx(), center = end)
         }
@@ -315,11 +461,14 @@ fun PinnedArchiveCard(
     entry: ArchiveEntryEntity,
     folder: FolderEntity?,
     isConnectedByThread: Boolean,
+    isEntryUnlockedInSession: Boolean,
     fileVaultManager: FileVaultManager,
     onCardClick: () -> Unit,
     onInspectClick: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleStar: () -> Unit,
+    onRestoreFromTrash: (() -> Unit)? = null,
+    onDeleteForever: (() -> Unit)? = null,
     onDragOffsetCommit: (Float, Float) -> Unit,
     onPinPositionMeasured: (Long, Offset) -> Unit,
     modifier: Modifier = Modifier
@@ -327,10 +476,14 @@ fun PinnedArchiveCard(
     val palette = LocalOmniSaveBoardPalette.current
     val entryType = EntryType.fromName(entry.type)
     val basePaperColor = palette.stickyColors[entry.noteColorIndex.mod(palette.stickyColors.size)]
-    val cardBg = if (entryType == EntryType.IMAGE || entryType == EntryType.LINK) {
-        MaterialTheme.colorScheme.surface.copy(alpha = palette.frostedCardAlpha)
-    } else {
-        basePaperColor.copy(alpha = palette.frostedCardAlpha)
+    val isLockedHidden = entry.isLocked && !isEntryUnlockedInSession
+
+    val cardBgResolved = when {
+        palette.isPureBlackOled && (entryType == EntryType.IMAGE || entryType == EntryType.LINK) ->
+            Color(0xFF14161D)
+        entryType == EntryType.IMAGE || entryType == EntryType.LINK ->
+            MaterialTheme.colorScheme.surface.copy(alpha = palette.frostedCardAlpha)
+        else -> basePaperColor.copy(alpha = palette.frostedCardAlpha)
     }
 
     var dragX by remember(entry.id, entry.offsetX) { mutableStateOf(entry.offsetX) }
@@ -340,19 +493,29 @@ fun PinnedArchiveCard(
         entry.tagsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
     }
 
-    val pdfThumb by produceState<Bitmap?>(initialValue = null, entry.localFilePath, entry.type) {
-        if (entryType == EntryType.PDF && !entry.localFilePath.isNullOrBlank()) {
+    val pdfThumb by produceState<Bitmap?>(initialValue = null, entry.localFilePath, entry.type, isLockedHidden) {
+        if (!isLockedHidden && entryType == EntryType.PDF && !entry.localFilePath.isNullOrBlank()) {
             val pages = fileVaultManager.renderPdfPages(entry.localFilePath, maxPages = 1)
             value = pages.firstOrNull()
+        } else {
+            value = null
         }
+    }
+
+    val reminderFormat = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+
+    val resolvedCardBorderColor = when {
+        isConnectedByThread -> palette.threadColor.copy(alpha = 0.90f)
+        palette.isDark -> palette.hairlineBorderColor.copy(alpha = 0.95f)
+        else -> palette.hairlineBorderColor
     }
 
     Box(
         modifier = modifier
             .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
-            .rotate(if (entry.isPinned) entry.tiltDegrees else 0f)
-            .pointerInput(entry.id, entry.isPinned) {
-                if (entry.isPinned) {
+            .rotate(if (entry.isPinned && !entry.isTrashed && !entry.isArchived) entry.tiltDegrees else 0f)
+            .pointerInput(entry.id, entry.isPinned, entry.isTrashed) {
+                if (entry.isPinned && !entry.isTrashed) {
                     detectDragGesturesAfterLongPress(
                         onDragEnd = { onDragOffsetCommit(dragX, dragY) },
                         onDragCancel = { onDragOffsetCommit(dragX, dragY) },
@@ -364,29 +527,19 @@ fun PinnedArchiveCard(
                     )
                 }
             }
-            .padding(top = 10.dp)
+            .padding(top = 12.dp, bottom = 2.dp)
     ) {
-        // Card body with Mihon-inspired crisp surface & tactile elevation
-        val cardBgResolved = if (palette.isPureBlackOled && (entryType == EntryType.IMAGE || entryType == EntryType.LINK)) {
-            com.example.ui.theme.OledElevatedSurface
-        } else {
-            cardBg
-        }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
-                    elevation = if (palette.isPureBlackOled) 0.dp else if (entry.isPinned) 8.dp else 2.dp,
+                    elevation = if (palette.isPureBlackOled || palette.isWallpaperDarkGlass) 2.dp else if (entry.isPinned) 8.dp else 3.dp,
                     shape = RoundedCornerShape(14.dp),
-                    ambientColor = Color.Black.copy(alpha = 0.25f)
+                    ambientColor = Color.Black.copy(alpha = 0.28f)
                 )
                 .border(
-                    width = if (isConnectedByThread) 1.5.dp else 1.dp,
-                    color = if (isConnectedByThread) {
-                        palette.threadColor.copy(alpha = 0.78f)
-                    } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = if (palette.isPureBlackOled) 0.85f else 0.35f)
-                    },
+                    width = if (isConnectedByThread) 1.6.dp else 1.1.dp,
+                    color = resolvedCardBorderColor,
                     shape = RoundedCornerShape(14.dp)
                 )
                 .clickable(onClick = onCardClick)
@@ -397,7 +550,7 @@ fun PinnedArchiveCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 12.dp),
+                    .padding(start = 13.dp, end = 13.dp, top = 18.dp, bottom = 13.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Header Row: Type Badge + Folder Badge + Star / Pin / Inspect
@@ -413,16 +566,26 @@ fun PinnedArchiveCard(
                     ) {
                         TypeChipBadge(entryType = entryType)
                         if (folder != null) {
+                            val folderTint = Color(folder.colorHex)
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(Color(folder.colorHex).copy(alpha = 0.16f))
+                                    .background(
+                                        if (palette.isDark) folderTint.copy(alpha = 0.28f)
+                                        else folderTint.copy(alpha = 0.16f)
+                                    )
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = folderTint.copy(alpha = if (palette.isDark) 0.65f else 0.35f),
+                                        shape = CircleShape
+                                    )
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
                                 Text(
                                     text = folder.name,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(folder.colorHex),
+                                    color = if (palette.isDark) Color.White else folderTint,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -430,133 +593,213 @@ fun PinnedArchiveCard(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onToggleStar,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("star_btn_${entry.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (entry.isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                contentDescription = if (entry.isStarred) "Unstar item" else "Star item",
-                                tint = if (entry.isStarred) palette.starGold else palette.cardTextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onTogglePin,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("pin_btn_${entry.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (entry.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                                contentDescription = if (entry.isPinned) "Unpin from board" else "Pin to board",
-                                tint = if (entry.isPinned) palette.pushpinColor else palette.cardTextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (entryType == EntryType.LINK) {
+                    if (!entry.isTrashed) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
-                                onClick = onInspectClick,
+                                onClick = onToggleStar,
                                 modifier = Modifier
                                     .size(34.dp)
-                                    .testTag("inspect_link_btn_${entry.id}")
+                                    .testTag("star_btn_${entry.id}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.MoreHoriz,
-                                    contentDescription = "Inspect link note and history",
-                                    tint = palette.cardTextSecondary,
+                                    imageVector = if (entry.isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                    contentDescription = if (entry.isStarred) "Unstar item" else "Star item",
+                                    tint = if (entry.isStarred) palette.starGold else palette.cardTextSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                        }
-                    }
-                }
-
-                // Visual media preview for Image / PDF / Link OG card
-                when (entryType) {
-                    EntryType.IMAGE -> {
-                        val imgPath = entry.localFilePath
-                        if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
-                            Box(
+                            IconButton(
+                                onClick = onTogglePin,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(148.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color.White)
-                                    .padding(4.dp)
+                                    .size(34.dp)
+                                    .testTag("pin_btn_${entry.id}")
                             ) {
-                                AsyncImage(
-                                    model = File(imgPath),
-                                    contentDescription = entry.title,
+                                Icon(
+                                    imageVector = if (entry.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                    contentDescription = if (entry.isPinned) "Unpin from board" else "Pin to board",
+                                    tint = if (entry.isPinned) palette.pushpinColor else palette.cardTextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (entryType == EntryType.LINK) {
+                                IconButton(
+                                    onClick = onInspectClick,
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(4.dp)),
-                                    contentScale = ContentScale.Crop
-                                )
+                                        .size(34.dp)
+                                        .testTag("inspect_link_btn_${entry.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreHoriz,
+                                        contentDescription = "Inspect link note and history",
+                                        tint = palette.cardTextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                    EntryType.PDF -> {
-                        val bmp = pdfThumb
-                        if (bmp != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(132.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color.White)
-                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
-                            ) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "PDF preview ${entry.title}",
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
+                }
+
+                // Visual media preview for Image / PDF / Link OG card (hidden when entry is locked)
+                if (!isLockedHidden) {
+                    when (entryType) {
+                        EntryType.IMAGE -> {
+                            val imgPath = entry.localFilePath
+                            if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(148.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White)
+                                        .padding(4.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = File(imgPath),
+                                        contentDescription = entry.title,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(4.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
                             }
                         }
+                        EntryType.PDF -> {
+                            val bmp = pdfThumb
+                            if (bmp != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(132.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White)
+                                        .border(1.dp, palette.hairlineBorderColor, RoundedCornerShape(6.dp))
+                                ) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "PDF preview ${entry.title}",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                            }
+                        }
+                        EntryType.LINK -> {
+                            LinkPreviewBlock(entry = entry)
+                        }
+                        else -> Unit
                     }
-                    EntryType.LINK -> {
-                        LinkPreviewBlock(entry = entry)
-                    }
-                    else -> Unit
                 }
 
-                // Title (Full UTF-8 Bangla/English support)
-                Text(
-                    text = entry.ogTitle?.takeIf { entryType == EntryType.LINK && it.isNotBlank() } ?: entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.cardTextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                // Body preview or OG description / OCR snippet
-                val snippet = when {
-                    entryType == EntryType.LINK && !entry.ogDescription.isNullOrBlank() -> entry.ogDescription
-                    entry.content.isNotBlank() -> entry.content
-                    entry.ocrExtractedText.isNotBlank() -> entry.ocrExtractedText
-                    else -> ""
-                }
-                if (snippet.isNotBlank()) {
+                // Title (bold high-contrast typography)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (entry.isLocked) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Locked note",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                     Text(
-                        text = snippet,
-                        style = if (entryType == EntryType.PROMPT || entryType == EntryType.MARKDOWN) {
-                            MaterialTheme.typography.bodySmall.copy(fontFamily = com.example.ui.theme.JetBrainsMonoFontFamily)
-                        } else {
-                            MaterialTheme.typography.bodySmall
-                        },
-                        color = palette.cardTextSecondary,
-                        maxLines = 4,
+                        text = entry.ogTitle?.takeIf { !isLockedHidden && entryType == EntryType.LINK && it.isNotBlank() }
+                            ?: entry.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.cardTextPrimary,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // OCR background indicator
-                if (entry.ocrStatus == "SCANNING") {
+                // Body preview / locked mask / OG description / OCR snippet
+                if (isLockedHidden) {
+                    Text(
+                        text = "Locked note — tap to unlock with your App Lock PIN or password.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2
+                    )
+                } else {
+                    val snippet = when {
+                        entryType == EntryType.LINK && !entry.ogDescription.isNullOrBlank() -> entry.ogDescription
+                        entry.content.isNotBlank() -> entry.content
+                        entry.ocrExtractedText.isNotBlank() -> entry.ocrExtractedText
+                        else -> ""
+                    }
+                    if (snippet.isNotBlank()) {
+                        Text(
+                            text = snippet,
+                            style = if (entryType == EntryType.PROMPT || entryType == EntryType.MARKDOWN) {
+                                MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily)
+                            } else {
+                                MaterialTheme.typography.bodySmall
+                            },
+                            color = palette.cardTextSecondary,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Reminder & Monograph status badges
+                if (entry.reminderAt != null || !entry.monographUrl.isNullOrBlank()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (entry.reminderAt != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Notifications,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = reminderFormat.format(Date(entry.reminderAt)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        if (!entry.monographUrl.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Monograph",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (entry.ocrStatus == "SCANNING" && !isLockedHidden) {
                     Text(
                         text = "Scanning OCR tags...",
                         style = MaterialTheme.typography.labelSmall,
@@ -564,8 +807,7 @@ fun PinnedArchiveCard(
                     )
                 }
 
-                // Tags row
-                if (tags.isNotEmpty()) {
+                if (tags.isNotEmpty() && !isLockedHidden) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -574,7 +816,7 @@ fun PinnedArchiveCard(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(palette.cardTextPrimary.copy(alpha = 0.08f))
+                                    .background(palette.cardTextPrimary.copy(alpha = 0.1f))
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
                                 Text(
@@ -586,11 +828,53 @@ fun PinnedArchiveCard(
                         }
                     }
                 }
+
+                // Inline Trash controls (Restore & Permanent Delete)
+                if (entry.isTrashed && (onRestoreFromTrash != null || onDeleteForever != null)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (onRestoreFromTrash != null) {
+                            OutlinedButton(
+                                onClick = onRestoreFromTrash,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                                    .testTag("card_restore_${entry.id}")
+                            ) {
+                                Icon(Icons.Filled.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Restore", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (onDeleteForever != null) {
+                            OutlinedButton(
+                                onClick = onDeleteForever,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                                    .testTag("card_delete_forever_${entry.id}")
+                            ) {
+                                Icon(
+                                    Icons.Filled.DeleteForever,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Delete", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
             }
         }
 
         // Physical Pushpin at top-center (anchored for red threads)
-        if (entry.isPinned) {
+        if (entry.isPinned && !entry.isTrashed && !entry.isArchived) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -605,7 +889,6 @@ fun PinnedArchiveCard(
                         onPinPositionMeasured(entry.id, center)
                     }
             ) {
-                // Drop shadow
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -614,7 +897,6 @@ fun PinnedArchiveCard(
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.28f))
                 )
-                // Pin head
                 val pinColor = if (entry.isStarred) palette.starGold else palette.pushpinColor
                 Box(
                     modifier = Modifier
@@ -637,6 +919,7 @@ fun PinnedArchiveCard(
 
 @Composable
 private fun LinkPreviewBlock(entry: ArchiveEntryEntity) {
+    val palette = LocalOmniSaveBoardPalette.current
     val host = remember(entry.url) {
         runCatching { URI(entry.url ?: "").host?.removePrefix("www.") ?: "external link" }
             .getOrDefault("external link")
@@ -646,7 +929,7 @@ private fun LinkPreviewBlock(entry: ArchiveEntryEntity) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+            .border(1.dp, palette.hairlineBorderColor, RoundedCornerShape(10.dp))
     ) {
         if (!entry.ogImageUrl.isNullOrBlank()) {
             AsyncImage(
@@ -658,7 +941,6 @@ private fun LinkPreviewBlock(entry: ArchiveEntryEntity) {
                 contentScale = ContentScale.Crop
             )
         } else if (!entry.url.isNullOrBlank()) {
-            // Graceful fallback strip when thumbnail extraction is unavailable
             Text(
                 text = entry.url,
                 style = MaterialTheme.typography.labelSmall,
@@ -667,7 +949,7 @@ private fun LinkPreviewBlock(entry: ArchiveEntryEntity) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             )
         }
@@ -697,7 +979,7 @@ private fun LinkPreviewBlock(entry: ArchiveEntryEntity) {
             Text(
                 text = host,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = palette.cardTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -724,7 +1006,7 @@ private fun TypeChipBadge(entryType: EntryType) {
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -738,6 +1020,7 @@ private fun TypeChipBadge(entryType: EntryType) {
         Text(
             text = entryType.shortBadge,
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )
     }
