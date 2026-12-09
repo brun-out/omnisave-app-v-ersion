@@ -32,7 +32,6 @@ class WorkspacePreferencesStore(private val context: Context) {
         val PREFER_NATIVE_APPS = booleanPreferencesKey("prefer_native_apps")
         val CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
         val AUTO_OCR_ENABLED = booleanPreferencesKey("auto_ocr_enabled")
-        val AUTO_CATEGORIZE_ENABLED = booleanPreferencesKey("auto_categorize_enabled")
         val CUSTOM_TAGS = stringSetPreferencesKey("custom_tags")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val APP_LOCK_AUTH_TYPE = stringPreferencesKey("app_lock_auth_type")
@@ -65,7 +64,6 @@ class WorkspacePreferencesStore(private val context: Context) {
             preferNativeApps = prefs[Keys.PREFER_NATIVE_APPS] ?: true,
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH],
             autoOcrEnabled = prefs[Keys.AUTO_OCR_ENABLED] ?: true,
-            autoCategorizeEnabled = prefs[Keys.AUTO_CATEGORIZE_ENABLED] ?: true,
             customTags = prefs[Keys.CUSTOM_TAGS]
                 ?.map { DocumentFormatEngine.normalizeUtf8(it.trim().removePrefix("#").trim()) }
                 ?.filter { it.isNotBlank() }
@@ -145,12 +143,6 @@ class WorkspacePreferencesStore(private val context: Context) {
     suspend fun setAutoOcrEnabled(enabled: Boolean) {
         context.workspaceDataStore.edit { prefs ->
             prefs[Keys.AUTO_OCR_ENABLED] = enabled
-        }
-    }
-
-    suspend fun setAutoCategorizeEnabled(enabled: Boolean) {
-        context.workspaceDataStore.edit { prefs ->
-            prefs[Keys.AUTO_CATEGORIZE_ENABLED] = enabled
         }
     }
 

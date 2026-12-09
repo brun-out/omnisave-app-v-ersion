@@ -94,7 +94,6 @@ fun SettingsScreen(
     onImportWallpaper: (Uri) -> Unit,
     onClearWallpaper: () -> Unit,
     onSetAutoOcr: (Boolean) -> Unit,
-    onSetAutoCategorize: (Boolean) -> Unit,
     onSaveAppLockCredential: (secret: String, authType: AppLockAuthType) -> Unit,
     onSetAppLockOnLaunch: (Boolean) -> Unit,
     onSetAppLockImmediate: (Boolean) -> Unit,
@@ -658,7 +657,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Background OCR & Content Scan", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "Extract searchable text and tags from images, PDFs, and Markdown files on-device.",
+                                "Extract searchable text from images, PDFs, and documents on-device.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -666,27 +665,6 @@ fun SettingsScreen(
                         Switch(
                             checked = preferences.autoOcrEnabled,
                             onCheckedChange = onSetAutoOcr
-                        )
-                    }
-
-                    HorizontalDivider()
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-Categorize Unfiled Items", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Assign matching folders automatically unless you manually select a folder.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = preferences.autoCategorizeEnabled,
-                            onCheckedChange = onSetAutoCategorize
                         )
                     }
                 }

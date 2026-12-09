@@ -644,9 +644,7 @@ fun PinboardScreen(
             folders = state.folders,
             initialEntryType = addEntryInitialType,
             initialFolderId = state.selectedFolderId?.takeIf { it > 0L },
-            suggestTags = { currentInput, folderId, type ->
-                viewModel.suggestTagsForInput(currentInput, folderId, type)
-            },
+            availableTags = state.allUsedTags,
             onDismiss = { showAddEntryModal = false },
             onSave = { type, title, content, rawUrl, uri, folderId, tags, pin, star, colorIdx ->
                 viewModel.createEntry(

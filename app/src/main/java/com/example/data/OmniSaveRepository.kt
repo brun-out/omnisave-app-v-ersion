@@ -198,7 +198,6 @@ class OmniSaveRepository(
         isLocked: Boolean = false
     ): Long {
         val prefs = preferencesFlow.first()
-        val existingFolders = folderDao.getAllFoldersOnce()
         val existingEntries = entryDao.getAllEntriesOnce()
 
         var localPath: String? = null
@@ -259,41 +258,15 @@ class OmniSaveRepository(
             }
         )
 
-        val autoContextTags = if (prefs.autoOcrEnabled) {
-            ocrEngine.extractKeywords(
-                text = listOf(resolvedTitle, resolvedContent).filter { it.isNotBlank() }.joinToString("\n"),
-                entryType = type,
-                url = normalizedUrl
-            )
-        } else {
-            emptyList()
-        }
-        val combinedInitialTags = (manualTags + autoContextTags)
+        val manualOnlyTags = manualTags
             .map { com.example.service.DocumentFormatEngine.normalizeUtf8(it.trim()) }
             .filter { it.isNotBlank() }
             .distinctBy { it.lowercase() }
             .take(8)
 
-        val resolvedFolderId = manualFolderId ?: if (prefs.autoCategorizeEnabled) {
-            ocrEngine.suggestAutoFolderId(
-                title = resolvedTitle,
-                content = resolvedContent,
-                tags = combinedInitialTags,
-                entryType = type,
-                folders = existingFolders
-            )
-        } else {
-            null
-        }
+        val resolvedFolderId = manualFolderId
 
-        val needsBackgroundOcr = prefs.autoOcrEnabled && (
-            localPath != null ||
-                type == EntryType.NOTE ||
-                type == EntryType.AI_CHAT ||
-                type == EntryType.PROMPT ||
-                type == EntryType.MARKDOWN ||
-                type == EntryType.LINK
-            )
+        val needsBackgroundOcr = prefs.autoOcrEnabled && localPath != null
 
         val nextOrder = (existingEntries.maxOfOrNull { it.boardOrder } ?: -1) + 1
         val tilt = ((abs(resolvedTitle.hashCode()) % 5) - 2) * 0.9f
@@ -307,7 +280,7 @@ class OmniSaveRepository(
             originalFileName = originalFileName,
             mimeType = mimeType,
             folderId = resolvedFolderId,
-            tagsCsv = combinedInitialTags.joinToString(", "),
+            tagsCsv = manualOnlyTags.joinToString(", "),
             ocrStatus = if (needsBackgroundOcr) "SCANNING" else "IDLE",
             isPinned = pinToBoard,
             isStarred = starItem,
@@ -359,25 +332,13 @@ class OmniSaveRepository(
             scope.launch {
                 val scan = ocrEngine.scanAndExtract(
                     entryType = type,
-                    title = resolvedTitle,
-                    content = resolvedContent,
-                    localFilePath = localPath,
-                    url = normalizedUrl
+                    localFilePath = localPath
                 )
                 database.withTransaction {
                     val latest = entryDao.getEntryById(newId) ?: return@withTransaction
-                    val existingTags = latest.tagsCsv
-                        .split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() }
-                    val mergedTags = (existingTags + scan.generatedTags)
-                        .distinctBy { it.lowercase() }
-                        .take(8)
-
                     entryDao.updateEntry(
                         latest.copy(
                             ocrExtractedText = scan.extractedText,
-                            tagsCsv = mergedTags.joinToString(", "),
                             ocrStatus = "DONE",
                             updatedAt = System.currentTimeMillis()
                         )
@@ -708,7 +669,6 @@ class OmniSaveRepository(
     }
 
     suspend fun importStructuredNotes(uris: List<Uri>): Result<NoteImportSummary> = runCatching {
-        val prefs = preferencesFlow.first()
         val existingFolders = folderDao.getAllFoldersOnce().toMutableList()
         val existingEntries = entryDao.getAllEntriesOnce()
         var nextOrder = (existingEntries.maxOfOrNull { it.boardOrder } ?: -1) + 1
@@ -753,18 +713,7 @@ class OmniSaveRepository(
 
                 val normalizedTitle = com.example.service.DocumentFormatEngine.normalizeUtf8(record.title)
                 val normalizedContent = com.example.service.DocumentFormatEngine.normalizeUtf8(record.content)
-                val autoTags = if (prefs.autoOcrEnabled) {
-                    ocrEngine.extractKeywords(
-                        text = listOf(normalizedTitle, normalizedContent, record.ocrExtractedText)
-                            .filter { it.isNotBlank() }
-                            .joinToString("\n"),
-                        entryType = record.type,
-                        url = record.url
-                    )
-                } else {
-                    emptyList()
-                }
-                val finalTags = (record.tags + autoTags)
+                val finalTags = record.tags
                     .map { com.example.service.DocumentFormatEngine.normalizeUtf8(it.trim()) }
                     .filter { it.isNotBlank() }
                     .distinctBy { it.lowercase() }
@@ -848,8 +797,6 @@ class OmniSaveRepository(
     suspend fun setPreferNativeApps(enabled: Boolean) = prefsStore.setPreferNativeApps(enabled)
 
     suspend fun setAutoOcrEnabled(enabled: Boolean) = prefsStore.setAutoOcrEnabled(enabled)
-
-    suspend fun setAutoCategorizeEnabled(enabled: Boolean) = prefsStore.setAutoCategorizeEnabled(enabled)
 
     suspend fun addCustomTag(rawTag: String): String? = prefsStore.addCustomTag(rawTag)
 

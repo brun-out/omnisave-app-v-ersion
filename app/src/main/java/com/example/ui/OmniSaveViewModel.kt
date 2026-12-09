@@ -732,21 +732,6 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
         statusMessageFlow.value = msg
     }
 
-    fun suggestTagsForInput(
-        currentInput: String,
-        selectedFolderId: Long?,
-        entryType: EntryType
-    ): List<String> {
-        val state = uiState.value
-        val folder = selectedFolderId?.let { id -> state.folders.firstOrNull { it.id == id } }
-        return ocrEngine.suggestContextTags(
-            currentInput = currentInput,
-            existingUsedTags = state.allUsedTags,
-            selectedFolder = folder,
-            entryType = entryType
-        )
-    }
-
     fun createFolder(name: String, colorHex: Long) {
         viewModelScope.launch {
             val id = repository.createFolder(name, colorHex)
@@ -1115,12 +1100,6 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
     fun setAutoOcrEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setAutoOcrEnabled(enabled)
-        }
-    }
-
-    fun setAutoCategorizeEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            repository.setAutoCategorizeEnabled(enabled)
         }
     }
 

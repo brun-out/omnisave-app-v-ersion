@@ -801,7 +801,7 @@ fun PinnedArchiveCard(
 
                 if (entry.ocrStatus == "SCANNING" && !isLockedHidden) {
                     Text(
-                        text = "Scanning OCR tags...",
+                        text = "Extracting searchable text...",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )

@@ -334,23 +334,53 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun contextualTaggingAndBengaliHashtags_detectPlatformsTablesAndBengaliScript() {
-        val ytTags = ocrEngine.extractKeywords(
-            text = "Compose layout tutorial and budget table\n| Topic | Time |\n| --- | --- |\n| Grid | 12:00 |",
-            entryType = EntryType.LINK,
-            url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    fun manualTaggingAndUnfiledCreation_neverAutoTagOrAutoCategorize() = runTest {
+        val prefsStore = WorkspacePreferencesStore(context)
+        val repository = OmniSaveRepository(
+            database = db,
+            prefsStore = prefsStore,
+            fileVaultManager = vaultManager,
+            ogFetcher = OgMetadataFetcher(),
+            ocrEngine = ocrEngine,
+            zipExporter = ZipBackupExporter(context),
+            noteImporter = importer
         )
-        assertTrue(ytTags.contains("youtube"))
-        assertTrue(ytTags.contains("video"))
-        assertTrue(ytTags.contains("table"))
 
-        val wikiTags = ocrEngine.extractKeywords(
-            text = "বাংলা ভাষা ও সাহিত্য ইতিহাস",
-            entryType = EntryType.LINK,
-            url = "https://en.wikipedia.org/wiki/Bengali_language"
+        repository.createFolder("YouTube Videos", 0xFFFF0000)
+        repository.createFolder("Kotlin Development", 0xFF3DC2EC)
+
+        val unfiledId = repository.createEntry(
+            type = EntryType.LINK,
+            title = "Compose YouTube tutorial with Kotlin code",
+            content = "Watch youtube.com/watch?v=dQw4w9WgXcQ for Android Compose notes",
+            rawUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            importedUri = null,
+            manualFolderId = null,
+            manualTags = listOf("custom-tag"),
+            pinToBoard = true,
+            starItem = false,
+            noteColorIndex = 0
         )
-        assertTrue(wikiTags.contains("wikipedia"))
-        assertTrue(wikiTags.contains("বাংলা"))
+
+        val created = db.archiveEntryDao().getEntryById(unfiledId)!!
+        assertEquals(null, created.folderId)
+        assertEquals("custom-tag", created.tagsCsv)
+
+        val noTagsId = repository.createEntry(
+            type = EntryType.AI_CHAT,
+            title = "Gemini prompt session",
+            content = "LLM chat about budget invoice",
+            rawUrl = null,
+            importedUri = null,
+            manualFolderId = null,
+            manualTags = emptyList(),
+            pinToBoard = true,
+            starItem = false,
+            noteColorIndex = 1
+        )
+        val blankTagsEntry = db.archiveEntryDao().getEntryById(noTagsId)!!
+        assertEquals(null, blankTagsEntry.folderId)
+        assertEquals("", blankTagsEntry.tagsCsv)
 
         val parsedBn = importer.parsePlainText(
             rawText = "নতুন নোট\nআজকের #বাংলা #পরিকল্পনা তৈরি করলাম",

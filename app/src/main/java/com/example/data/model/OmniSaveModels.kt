@@ -133,7 +133,6 @@ data class WorkspacePreferences(
     val preferNativeApps: Boolean = true,
     val customWallpaperPath: String? = null,
     val autoOcrEnabled: Boolean = true,
-    val autoCategorizeEnabled: Boolean = true,
     val customTags: List<String> = emptyList(),
     val appLockEnabled: Boolean = false,
     val appLockAuthType: AppLockAuthType = AppLockAuthType.PIN_4,

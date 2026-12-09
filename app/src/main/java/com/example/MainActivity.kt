@@ -127,7 +127,6 @@ class MainActivity : ComponentActivity() {
                                     onImportWallpaper = { viewModel.importWallpaper(it) },
                                     onClearWallpaper = { viewModel.clearWallpaper() },
                                     onSetAutoOcr = { viewModel.setAutoOcrEnabled(it) },
-                                    onSetAutoCategorize = { viewModel.setAutoCategorizeEnabled(it) },
                                     onSaveAppLockCredential = { secret, authType ->
                                         viewModel.setAppLockCredential(secret, authType)
                                     },

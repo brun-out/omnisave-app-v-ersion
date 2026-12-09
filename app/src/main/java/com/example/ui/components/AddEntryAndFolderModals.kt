@@ -151,7 +151,7 @@ fun AddEntryModal(
     folders: List<FolderEntity>,
     initialEntryType: EntryType = EntryType.NOTE,
     initialFolderId: Long? = null,
-    suggestTags: (currentInput: String, folderId: Long?, type: EntryType) -> List<String>,
+    availableTags: List<String>,
     onDismiss: () -> Unit,
     onSave: (
         type: EntryType,
@@ -173,7 +173,7 @@ fun AddEntryModal(
     var content by remember { mutableStateOf("") }
     var urlInput by remember { mutableStateOf("") }
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
-    // Always interactive folder selector: null = Auto-categorize, Long = Explicit override
+    // Manual folder selector: null = Unfiled, Long = Selected folder
     var selectedFolderId by remember { mutableStateOf(initialFolderId) }
     var folderMenuExpanded by remember { mutableStateOf(false) }
 
@@ -198,8 +198,12 @@ fun AddEntryModal(
         }
     }
 
-    val dynamicSuggestions = remember(tagsInput, selectedFolderId, selectedType) {
-        suggestTags(tagsInput, selectedFolderId, selectedType)
+    val matchingManualTags = remember(tagsInput, availableTags) {
+        val token = tagsInput.substringAfterLast(",").trim().removePrefix("#").lowercase()
+        availableTags
+            .filter { tag -> token.isBlank() || tag.lowercase().contains(token) }
+            .distinctBy { it.lowercase() }
+            .take(10)
     }
 
     AlertDialog(
@@ -329,15 +333,15 @@ fun AddEntryModal(
                         .testTag("add_entry_content_input")
                 )
 
-                // Always-interactive Folder selector
+                // Manual Folder selector
                 Text(
-                    text = "Folder (Manual selection overrides Auto-Categorize)",
+                    text = "Folder",
                     style = MaterialTheme.typography.labelMedium
                 )
                 Box {
                     val currentFolderName = selectedFolderId?.let { id ->
                         folders.firstOrNull { it.id == id }?.name
-                    } ?: "Auto-Categorize"
+                    } ?: "Unfiled"
                     OutlinedButton(
                         onClick = { folderMenuExpanded = true },
                         modifier = Modifier
@@ -353,7 +357,7 @@ fun AddEntryModal(
                         onDismissRequest = { folderMenuExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Auto-Categorize") },
+                            text = { Text("Unfiled") },
                             onClick = {
                                 selectedFolderId = null
                                 folderMenuExpanded = false
@@ -383,9 +387,9 @@ fun AddEntryModal(
                         .testTag("add_entry_tags_input")
                 )
 
-                if (dynamicSuggestions.isNotEmpty()) {
+                if (matchingManualTags.isNotEmpty()) {
                     Text(
-                        text = "Suggested Tags",
+                        text = "Your Tags",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -393,7 +397,7 @@ fun AddEntryModal(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        dynamicSuggestions.forEach { suggestion ->
+                        matchingManualTags.forEach { tag ->
                             AssistChip(
                                 onClick = {
                                     val existing = tagsInput
@@ -402,14 +406,14 @@ fun AddEntryModal(
                                         .map { it.trim() }
                                         .filter { it.isNotBlank() }
                                     val merged = if (tagsInput.contains(",") && !tagsInput.endsWith(",")) {
-                                        (existing + suggestion).distinctBy { it.lowercase() }
+                                        (existing + tag).distinctBy { it.lowercase() }
                                     } else {
-                                        (tagsInput.split(",").map { it.trim() }.filter { it.isNotBlank() } + suggestion)
+                                        (tagsInput.split(",").map { it.trim() }.filter { it.isNotBlank() } + tag)
                                             .distinctBy { it.lowercase() }
                                     }
                                     tagsInput = merged.joinToString(", ") + ", "
                                 },
-                                label = { Text("#$suggestion") }
+                                label = { Text("#$tag") }
                             )
                         }
                     }
