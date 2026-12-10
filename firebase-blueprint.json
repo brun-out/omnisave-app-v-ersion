@@ -1,0 +1,99 @@
+{
+  "entities": {
+    "Monograph": {
+      "title": "Monograph",
+      "description": "Publicly shareable snapshot of an OmniSave note stored in Cloud Firestore",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the OmniSave author who published this Monograph"
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the published Monograph"
+        },
+        "entryType": {
+          "type": "string",
+          "enum": ["NOTE", "AI_CHAT", "PROMPT", "LINK", "IMAGE", "PDF", "MARKDOWN", "DOCUMENT"],
+          "description": "Original OmniSave entry type"
+        },
+        "content": {
+          "type": "string",
+          "description": "Plaintext Markdown or note body when password protection is disabled; empty string when encrypted"
+        },
+        "externalUrl": {
+          "type": "string",
+          "description": "Optional external link associated with LINK entries"
+        },
+        "tags": {
+          "type": "array",
+          "description": "Bounded list of up to 20 manual tags"
+        },
+        "passwordProtected": {
+          "type": "boolean",
+          "description": "True when payload is encrypted client-side with PBKDF2 + AES-GCM"
+        },
+        "encryptedPayload": {
+          "type": "string",
+          "description": "Base64 AES-GCM ciphertext containing the JSON payload when passwordProtected is true"
+        },
+        "encryptionSalt": {
+          "type": "string",
+          "description": "Base64 16-byte PBKDF2-HMAC-SHA256 salt"
+        },
+        "encryptionIv": {
+          "type": "string",
+          "description": "Base64 12-byte AES-GCM initialization vector"
+        },
+        "selfDestructMode": {
+          "type": "string",
+          "enum": ["NONE", "AFTER_VIEW", "ONE_HOUR", "TWENTY_FOUR_HOURS", "SEVEN_DAYS"],
+          "description": "Expiration policy for the published Monograph"
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether the Monograph is currently active"
+        },
+        "viewConsumed": {
+          "type": "boolean",
+          "description": "Set to true once a burn-after-view Monograph has been opened"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional Firestore timestamp after which the Monograph is expired"
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when first published"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) of the latest update"
+        }
+      },
+      "required": [
+        "authorUid",
+        "title",
+        "entryType",
+        "content",
+        "tags",
+        "passwordProtected",
+        "selfDestructMode",
+        "published",
+        "viewConsumed",
+        "publishedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/monographs/{slug}": {
+      "schema": { "$ref": "#/entities/Monograph" },
+      "description": "Published shareable Monographs indexed by unguessable slug ID"
+    }
+  }
+}

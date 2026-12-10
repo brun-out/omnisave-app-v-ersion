@@ -161,6 +161,18 @@ class WorkspacePreferencesStore(private val context: Context) {
         return normalized
     }
 
+    suspend fun removeCustomTag(rawTag: String) {
+        val target = DocumentFormatEngine.normalizeUtf8(
+            rawTag.trim().removePrefix("#").trim()
+        )
+        if (target.isBlank()) return
+        context.workspaceDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_TAGS]?.toMutableSet() ?: return@edit
+            val updated = current.filterNot { it.equals(target, ignoreCase = true) }.toSet()
+            prefs[Keys.CUSTOM_TAGS] = updated
+        }
+    }
+
     suspend fun setAppLockCredentials(
         hash: String,
         salt: String,

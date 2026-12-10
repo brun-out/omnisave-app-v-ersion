@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">OmniSave</string>
+    <string name="monograph_hosting_host" translatable="false">gen-lang-client-0760665460.web.app</string>
+    <string name="monograph_hosting_base_url" translatable="false">https://gen-lang-client-0760665460.web.app</string>
 </resources>

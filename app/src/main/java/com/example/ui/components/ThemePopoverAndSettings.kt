@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -57,19 +58,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import com.example.data.PinVerifyOutcome
 import com.example.data.model.AccentPalette
 import com.example.data.model.AppLockAuthType
 import com.example.data.model.BoardThemeMode
 import com.example.data.model.WorkspacePreferences
+import com.example.service.CloudAuthUser
+import com.example.service.GoogleSignInButton
+import com.example.service.signOutFromGoogle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,8 +90,10 @@ fun SettingsScreen(
     lockoutRemainingSeconds: Int,
     isExportingZip: Boolean,
     isImportingNotes: Boolean,
+    cloudAuthUser: CloudAuthUser? = null,
     statusMessage: String?,
     onClearStatusMessage: () -> Unit,
+    onPostStatusMessage: (String) -> Unit = {},
     onBack: () -> Unit,
     onSelectThemeMode: (BoardThemeMode) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
@@ -106,6 +115,9 @@ fun SettingsScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val suppressPickerLock = LocalPickerLockSuppressor.current
     var showSetupAppLockDialog by remember { mutableStateOf(false) }
     var showRemoveAppLockDialog by remember { mutableStateOf(false) }
@@ -665,6 +677,81 @@ fun SettingsScreen(
                         Switch(
                             checked = preferences.autoOcrEnabled,
                             onCheckedChange = onSetAutoOcr
+                        )
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                    RoundedCornerShape(16.dp)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Public,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            "Cloud Monograph Account",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (cloudAuthUser != null) {
+                        Text(
+                            text = buildString {
+                                append("Signed in as ")
+                                append(cloudAuthUser.displayName?.takeIf { it.isNotBlank() } ?: "Google Account")
+                                if (!cloudAuthUser.email.isNullOrBlank()) {
+                                    append(" (${cloudAuthUser.email})")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Published Monographs are synced to Cloud Firestore under your account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                signOutFromGoogle(credentialManager, scope) {
+                                    onPostStatusMessage("Signed out of Cloud Monograph account")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_google_sign_out_btn")
+                        ) {
+                            Text("Sign Out")
+                        }
+                    } else {
+                        Text(
+                            text = "Local notes stay private on your device. Connect Google to publish, update, or unpublish shareable cloud Monographs.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        GoogleSignInButton(
+                            onAuthSuccess = {
+                                onPostStatusMessage("Connected Google account for Monograph publishing")
+                            },
+                            onAuthError = { msg -> onPostStatusMessage(msg) },
+                            onAuthCancelled = { onPostStatusMessage("Google Sign-In cancelled") },
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "settings_google_sign_in_btn"
                         )
                     }
                 }

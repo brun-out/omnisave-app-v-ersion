@@ -11,9 +11,11 @@ import com.example.data.local.OmniSaveDatabase
 import com.example.data.model.AccentPalette
 import com.example.data.model.AppLockAuthType
 import com.example.data.model.EntryType
+import com.example.data.model.MonographSelfDestructMode
 import com.example.data.preferences.WorkspacePreferencesStore
 import com.example.service.DocumentFormatEngine
 import com.example.service.FileVaultManager
+import com.example.service.MonographCryptoHelper
 import com.example.service.NoteImportManager
 import com.example.service.OcrTaggingEngine
 import com.example.service.OgMetadataFetcher
@@ -577,5 +579,146 @@ class ExampleRobolectricTest {
         assertTrue(prefs.customTags.contains("HaloDesign"))
         assertTrue(prefs.customTags.contains("বাংলাট্যাগ"))
         assertEquals(1, prefs.customTags.count { it.equals("halodesign", ignoreCase = true) })
+    }
+
+    @Test
+    fun monographCryptoHelper_encryptsAndDecryptsUtf8PayloadsAcrossRoundTrip() {
+        val rawContent = "# Confidential Brief\n\nLaunch key & বাংলা নোট ✓"
+        val tags = listOf("architecture", "বাংলা")
+        val encrypted = MonographCryptoHelper.encrypt(
+            password = "CorrectHorseBattery!9",
+            content = rawContent,
+            tags = tags,
+            externalUrl = "https://example.com/spec"
+        )
+
+        assertTrue(encrypted.ciphertextBase64.isNotBlank())
+        assertTrue(encrypted.saltBase64.isNotBlank())
+        assertTrue(encrypted.ivBase64.isNotBlank())
+
+        val decrypted = MonographCryptoHelper.decrypt(
+            password = "CorrectHorseBattery!9",
+            ciphertextBase64 = encrypted.ciphertextBase64,
+            saltBase64 = encrypted.saltBase64,
+            ivBase64 = encrypted.ivBase64
+        )
+        assertEquals(rawContent, decrypted.content)
+        assertEquals(tags, decrypted.tags)
+        assertEquals("https://example.com/spec", decrypted.externalUrl)
+
+        val wrongResult = runCatching {
+            MonographCryptoHelper.decrypt(
+                password = "WrongPassword",
+                ciphertextBase64 = encrypted.ciphertextBase64,
+                saltBase64 = encrypted.saltBase64,
+                ivBase64 = encrypted.ivBase64
+            )
+        }
+        assertTrue(wrongResult.isFailure)
+    }
+
+    @Test
+    fun monographPublishAndUnpublish_usesFirebaseHostingDomain() = runTest {
+        val prefsStore = WorkspacePreferencesStore(context)
+        val repository = OmniSaveRepository(
+            database = db,
+            prefsStore = prefsStore,
+            fileVaultManager = vaultManager,
+            ogFetcher = OgMetadataFetcher(),
+            ocrEngine = ocrEngine,
+            zipExporter = ZipBackupExporter(context),
+            noteImporter = importer,
+            cloudMonographRepository = null
+        )
+
+        val entryId = repository.createEntry(
+            type = EntryType.MARKDOWN,
+            title = "Public Spec",
+            content = "# Public Spec\n\nLive content.",
+            rawUrl = null,
+            importedUri = null,
+            manualFolderId = null,
+            manualTags = listOf("spec"),
+            pinToBoard = true,
+            starItem = false,
+            noteColorIndex = 0
+        )
+
+        val publishResult = repository.publishMonograph(
+            entryId = entryId,
+            passwordProtectionEnabled = true,
+            rawPassword = "monograph-pass",
+            selfDestructMode = MonographSelfDestructMode.TWENTY_FOUR_HOURS
+        )
+        assertTrue(publishResult.isSuccess)
+        val publishedUrl = publishResult.getOrThrow()
+        assertTrue(publishedUrl.startsWith("https://gen-lang-client-0760665460.web.app/monograph/"))
+
+        val stored = db.archiveEntryDao().getEntryById(entryId)!!
+        assertEquals(publishedUrl, stored.monographUrl)
+        assertNotNull(stored.monographId)
+        assertNotNull(stored.monographPasswordHash)
+        assertEquals(MonographSelfDestructMode.TWENTY_FOUR_HOURS.name, stored.monographSelfDestructMode)
+        assertNotNull(stored.monographExpiresAt)
+
+        val unpublishResult = repository.unpublishMonograph(entryId)
+        assertTrue(unpublishResult.isSuccess)
+        val unpublished = db.archiveEntryDao().getEntryById(entryId)!!
+        assertEquals(null, unpublished.monographUrl)
+        assertEquals(null, unpublished.monographId)
+        assertEquals(null, unpublished.monographPasswordHash)
+    }
+
+    @Test
+    fun manualTagDeletion_removesFromWorkspaceAndEntries() = runTest {
+        val prefsStore = WorkspacePreferencesStore(context)
+        val repository = OmniSaveRepository(
+            database = db,
+            prefsStore = prefsStore,
+            fileVaultManager = vaultManager,
+            ogFetcher = OgMetadataFetcher(),
+            ocrEngine = ocrEngine,
+            zipExporter = ZipBackupExporter(context),
+            noteImporter = importer
+        )
+
+        repository.addCustomTag("TargetTag")
+        repository.addCustomTag("KeepTag")
+
+        val noteA = repository.createEntry(
+            type = EntryType.NOTE,
+            title = "Note A",
+            content = "Body A",
+            rawUrl = null,
+            importedUri = null,
+            manualFolderId = null,
+            manualTags = listOf("TargetTag", "KeepTag"),
+            pinToBoard = true,
+            starItem = false,
+            noteColorIndex = 0
+        )
+        val noteB = repository.createEntry(
+            type = EntryType.NOTE,
+            title = "Note B",
+            content = "Body B",
+            rawUrl = null,
+            importedUri = null,
+            manualFolderId = null,
+            manualTags = listOf("KeepTag"),
+            pinToBoard = true,
+            starItem = false,
+            noteColorIndex = 1
+        )
+
+        repository.deleteTagFromWorkspace("targettag")
+
+        val prefs = repository.preferencesFlow.first()
+        assertFalse(prefs.customTags.any { it.equals("TargetTag", ignoreCase = true) })
+        assertTrue(prefs.customTags.contains("KeepTag"))
+
+        val updatedA = db.archiveEntryDao().getEntryById(noteA)!!
+        val updatedB = db.archiveEntryDao().getEntryById(noteB)!!
+        assertEquals("KeepTag", updatedA.tagsCsv)
+        assertEquals("KeepTag", updatedB.tagsCsv)
     }
 }

@@ -1,0 +1,42 @@
+{
+  "firestore": [
+    {
+      "database": "ai-studio-android-omnisave-25bb17f5-466a-470f-84f5-429eb06f5d00",
+      "rules": "firestore.rules"
+    }
+  ],
+  "hosting": {
+    "public": "monograph-web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "/.well-known/assetlinks.json",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "/monograph/**",
+        "destination": "/index.html"
+      }
+    ]
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8085
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}

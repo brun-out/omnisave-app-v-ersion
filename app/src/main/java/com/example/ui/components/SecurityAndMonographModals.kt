@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -79,7 +80,10 @@ import com.example.data.PinVerifyOutcome
 import com.example.data.local.ArchiveEntryEntity
 import com.example.data.model.AppLockAuthType
 import com.example.data.model.MonographSelfDestructMode
+import com.example.service.GoogleSignInButton
+import com.example.service.MonographCryptoHelper
 import com.example.service.SecurityLockHelper
+import com.example.ui.RemoteMonographPreviewState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalOmniSaveBoardPalette
 import java.text.SimpleDateFormat
@@ -1361,6 +1365,255 @@ fun MonographPreviewDialog(
                     onDismiss()
                 }
             ) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+fun MonographSignInPromptDialog(
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var inlineError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Public, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text("Connect Google Account", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Sign in with Google to publish, update, or unpublish Monographs on the cloud so anyone with the link can view them.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!inlineError.isNullOrBlank()) {
+                    Text(
+                        text = inlineError!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                GoogleSignInButton(
+                    onAuthSuccess = {
+                        inlineError = null
+                        onAuthSuccess()
+                    },
+                    onAuthError = { msg ->
+                        inlineError = msg
+                        onAuthError(msg)
+                    },
+                    onAuthCancelled = {
+                        inlineError = "Google Sign-In was cancelled. Try again when ready."
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "monograph_sign_in_btn"
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun MonographUpdatePasswordDialog(
+    onConfirmPassword: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text("Encrypt Cloud Update", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Enter this Monograph's password so OmniSave can encrypt the updated cloud snapshot before uploading.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Monograph Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("monograph_reencrypt_password_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmPassword(password) },
+                enabled = password.isNotBlank(),
+                modifier = Modifier.testTag("monograph_reencrypt_confirm_btn")
+            ) {
+                Text("Encrypt & Sync")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun RemoteMonographPreviewDialog(
+    previewState: RemoteMonographPreviewState,
+    onDismiss: (consumeAfterView: Boolean) -> Unit
+) {
+    val monograph = previewState.monograph
+    var unlocked by remember(monograph?.slug) {
+        mutableStateOf(monograph != null && !monograph.passwordProtected)
+    }
+    var decryptedContent by remember(monograph?.slug) {
+        mutableStateOf(monograph?.content.orEmpty())
+    }
+    var decryptedTags by remember(monograph?.slug) {
+        mutableStateOf(monograph?.tags.orEmpty())
+    }
+    var decryptedExternalUrl by remember(monograph?.slug) {
+        mutableStateOf(monograph?.externalUrl)
+    }
+    var candidate by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { onDismiss(unlocked) },
+        icon = { Icon(Icons.Filled.Public, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        title = {
+            Text(
+                text = monograph?.title ?: "Loading Monograph...",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            when {
+                previewState.isLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                monograph == null -> {
+                    Text(
+                        text = previewState.errorMessage ?: "Monograph is unavailable or has expired.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                !unlocked -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "This shared Monograph is password-protected.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = candidate,
+                            onValueChange = {
+                                candidate = it
+                                errorMsg = null
+                            },
+                            label = { Text("Enter Monograph Password") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            isError = errorMsg != null,
+                            supportingText = errorMsg?.let { msg -> { Text(msg) } },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("remote_monograph_password_input")
+                        )
+                        Button(
+                            onClick = {
+                                val cipher = monograph.encryptedPayload
+                                val salt = monograph.encryptionSalt
+                                val iv = monograph.encryptionIv
+                                if (cipher.isNullOrBlank() || salt.isNullOrBlank() || iv.isNullOrBlank()) {
+                                    errorMsg = "Encrypted payload is missing"
+                                    return@Button
+                                }
+                                runCatching {
+                                    MonographCryptoHelper.decrypt(candidate, cipher, salt, iv)
+                                }.onSuccess { decoded ->
+                                    decryptedContent = decoded.content
+                                    decryptedTags = decoded.tags
+                                    decryptedExternalUrl = decoded.externalUrl ?: monograph.externalUrl
+                                    unlocked = true
+                                    errorMsg = null
+                                }.onFailure {
+                                    errorMsg = "Incorrect Monograph password"
+                                }
+                            },
+                            enabled = candidate.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Decrypt & Read")
+                        }
+                    }
+                }
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (monograph.selfDestructMode == MonographSelfDestructMode.AFTER_VIEW.name) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Timer,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Self-destruct active: Closing this preview will expire the link.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                        if (decryptedTags.isNotEmpty()) {
+                            Text(
+                                text = decryptedTags.joinToString("  ") { "#$it" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = decryptedContent.ifBlank { decryptedExternalUrl ?: "(Empty Monograph)" },
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onDismiss(unlocked) }) {
                 Text("Close")
             }
         }

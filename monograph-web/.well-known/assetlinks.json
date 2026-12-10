@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.omnisave.k9m4x2",
+      "sha256_cert_fingerprints": [
+        "0D:10:65:33:24:DD:2A:13:86:25:D8:38:1C:C8:31:4D:FC:F6:42:1C:C9:2E:1F:16:2D:7F:CA:CA:73:3B:ED:2A"
+      ]
+    }
+  }
+]

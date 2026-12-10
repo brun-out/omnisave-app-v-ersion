@@ -14,6 +14,7 @@ import com.example.data.model.EntryType
 import com.example.data.model.MonographSelfDestructMode
 import com.example.data.model.WorkspacePreferences
 import com.example.data.preferences.WorkspacePreferencesStore
+import com.example.data.remote.CloudMonographRepository
 import com.example.service.FileVaultManager
 import com.example.service.NoteImportManager
 import com.example.service.OcrTaggingEngine
@@ -43,6 +44,10 @@ data class PinVerifyOutcome(
     val remainingBeforeCooldown: Int = SecurityLockHelper.MAX_ATTEMPTS_BEFORE_COOLDOWN
 )
 
+class MonographPasswordRequiredException : IllegalStateException(
+    "Enter the Monograph password to encrypt this cloud update."
+)
+
 class OmniSaveRepository(
     private val database: OmniSaveDatabase,
     private val prefsStore: WorkspacePreferencesStore,
@@ -50,7 +55,8 @@ class OmniSaveRepository(
     private val ogFetcher: OgMetadataFetcher,
     val ocrEngine: OcrTaggingEngine,
     private val zipExporter: ZipBackupExporter,
-    private val noteImporter: NoteImportManager
+    private val noteImporter: NoteImportManager,
+    private val cloudMonographRepository: CloudMonographRepository? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -391,18 +397,19 @@ class OmniSaveRepository(
         newTitle: String,
         newContent: String,
         newTags: List<String>,
-        newFolderId: Long?
-    ): Boolean = database.withTransaction {
-        val current = entryDao.getEntryById(entryId) ?: return@withTransaction false
-        val cleanTitle = newTitle.trim().ifBlank { current.title }
-        val cleanTags = newTags.map { it.trim() }.filter { it.isNotBlank() }
-            .distinctBy { it.lowercase() }
-            .joinToString(", ")
-        val now = System.currentTimeMillis()
-        val hasMonograph = !current.monographUrl.isNullOrBlank()
+        newFolderId: Long?,
+        monographPassword: String? = null
+    ): Result<Boolean> {
+        val updatedEntry = database.withTransaction {
+            val current = entryDao.getEntryById(entryId) ?: return@withTransaction null
+            val cleanTitle = newTitle.trim().ifBlank { current.title }
+            val cleanTags = newTags.map { it.trim() }.filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+                .joinToString(", ")
+            val now = System.currentTimeMillis()
+            val hasMonograph = !current.monographUrl.isNullOrBlank()
 
-        entryDao.updateEntry(
-            current.copy(
+            val next = current.copy(
                 title = cleanTitle,
                 content = newContent,
                 tagsCsv = cleanTags,
@@ -410,20 +417,61 @@ class OmniSaveRepository(
                 monographPublishedAt = if (hasMonograph) now else current.monographPublishedAt,
                 updatedAt = now
             )
-        )
+            entryDao.updateEntry(next)
 
-        val nextVersion = revisionDao.getMaxVersionNumber(entryId) + 1
-        revisionDao.insertRevision(
-            EntryRevisionEntity(
-                entryId = entryId,
-                versionNumber = nextVersion,
-                title = cleanTitle,
-                content = newContent,
-                tagsCsv = cleanTags,
-                summary = if (hasMonograph) "Updated Monograph snapshot" else "Edited note"
+            val nextVersion = revisionDao.getMaxVersionNumber(entryId) + 1
+            revisionDao.insertRevision(
+                EntryRevisionEntity(
+                    entryId = entryId,
+                    versionNumber = nextVersion,
+                    title = cleanTitle,
+                    content = newContent,
+                    tagsCsv = cleanTags,
+                    summary = if (hasMonograph) "Updated Monograph snapshot" else "Edited note"
+                )
             )
+            next
+        } ?: return Result.failure(IllegalArgumentException("Note not found"))
+
+        val hasMonograph = !updatedEntry.monographUrl.isNullOrBlank()
+        if (!hasMonograph) return Result.success(false)
+
+        val cloudRepo = cloudMonographRepository ?: return Result.success(true)
+        val slug = updatedEntry.monographId?.takeIf { it.length in 6..64 }
+            ?: UUID.randomUUID().toString().replace("-", "").take(10)
+        val isPasswordProtected = !updatedEntry.monographPasswordHash.isNullOrBlank()
+        if (isPasswordProtected && monographPassword.isNullOrBlank()) {
+            return Result.failure(MonographPasswordRequiredException())
+        }
+        val parsedTags = updatedEntry.tagsCsv.split(",")
+            .map { it.trim().removePrefix("#") }
+            .filter { it.isNotBlank() }
+        val mode = MonographSelfDestructMode.fromName(updatedEntry.monographSelfDestructMode)
+        val cloudResult = cloudRepo.publishOrUpdateMonograph(
+            slug = slug,
+            title = updatedEntry.title,
+            entryType = updatedEntry.type,
+            content = updatedEntry.content.ifBlank { updatedEntry.ocrExtractedText },
+            externalUrl = updatedEntry.url,
+            tags = parsedTags,
+            passwordProtectionEnabled = isPasswordProtected,
+            rawPassword = monographPassword,
+            selfDestructMode = mode,
+            expiresAtMs = updatedEntry.monographExpiresAt
         )
-        hasMonograph
+        return cloudResult.map { published ->
+            database.withTransaction {
+                val latest = entryDao.getEntryById(entryId) ?: return@withTransaction
+                entryDao.updateEntry(
+                    latest.copy(
+                        monographId = published.slug,
+                        monographUrl = published.publicUrl,
+                        monographPublishedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            true
+        }
     }
 
     suspend fun restoreRevision(revision: EntryRevisionEntity) = database.withTransaction {
@@ -528,10 +576,11 @@ class OmniSaveRepository(
         passwordProtectionEnabled: Boolean,
         rawPassword: String,
         selfDestructMode: MonographSelfDestructMode
-    ): String? = database.withTransaction {
-        val current = entryDao.getEntryById(entryId) ?: return@withTransaction null
-        val slug = current.monographId ?: UUID.randomUUID().toString().replace("-", "").take(10)
-        val url = "https://omnisave.app/monograph/$slug"
+    ): Result<String> {
+        val current = entryDao.getEntryById(entryId)
+            ?: return Result.failure(IllegalArgumentException("Note not found"))
+        val slug = current.monographId?.takeIf { it.length in 6..64 }
+            ?: UUID.randomUUID().toString().replace("-", "").take(10)
         val now = System.currentTimeMillis()
 
         val passwordHash = if (passwordProtectionEnabled && rawPassword.isNotBlank()) {
@@ -549,46 +598,128 @@ class OmniSaveRepository(
             else -> null
         }
 
-        entryDao.updateEntry(
-            current.copy(
-                monographId = slug,
-                monographUrl = url,
-                monographPasswordHash = passwordHash,
-                monographSelfDestructMode = selfDestructMode.name,
-                monographExpiresAt = expiresAt,
-                monographPublishedAt = now,
-                updatedAt = now
+        val parsedTags = current.tagsCsv.split(",")
+            .map { it.trim().removePrefix("#") }
+            .filter { it.isNotBlank() }
+
+        val finalUrl = if (cloudMonographRepository != null) {
+            if (passwordProtectionEnabled && rawPassword.isBlank()) {
+                return Result.failure(MonographPasswordRequiredException())
+            }
+            val cloudResult = cloudMonographRepository.publishOrUpdateMonograph(
+                slug = slug,
+                title = current.title,
+                entryType = current.type,
+                content = current.content.ifBlank { current.ocrExtractedText },
+                externalUrl = current.url,
+                tags = parsedTags,
+                passwordProtectionEnabled = passwordProtectionEnabled,
+                rawPassword = rawPassword.takeIf { it.isNotBlank() },
+                selfDestructMode = selfDestructMode,
+                expiresAtMs = expiresAt
             )
-        )
-        url
+            val published = cloudResult.getOrElse { return Result.failure(it) }
+            published.publicUrl
+        } else {
+            "https://gen-lang-client-0760665460.web.app/monograph/$slug"
+        }
+
+        database.withTransaction {
+            val latest = entryDao.getEntryById(entryId) ?: return@withTransaction
+            entryDao.updateEntry(
+                latest.copy(
+                    monographId = slug,
+                    monographUrl = finalUrl,
+                    monographPasswordHash = passwordHash,
+                    monographSelfDestructMode = selfDestructMode.name,
+                    monographExpiresAt = expiresAt,
+                    monographPublishedAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+        return Result.success(finalUrl)
     }
 
-    suspend fun updatePublishedMonographSnapshot(entryId: Long): Boolean = database.withTransaction {
-        val current = entryDao.getEntryById(entryId) ?: return@withTransaction false
-        if (current.monographUrl.isNullOrBlank()) return@withTransaction false
+    suspend fun updatePublishedMonographSnapshot(
+        entryId: Long,
+        monographPassword: String? = null
+    ): Result<Boolean> {
+        val current = entryDao.getEntryById(entryId)
+            ?: return Result.failure(IllegalArgumentException("Note not found"))
+        if (current.monographUrl.isNullOrBlank()) return Result.success(false)
         val now = System.currentTimeMillis()
-        entryDao.updateEntry(
-            current.copy(
-                monographPublishedAt = now,
-                updatedAt = now
+        val slug = current.monographId?.takeIf { it.length in 6..64 }
+            ?: UUID.randomUUID().toString().replace("-", "").take(10)
+
+        val finalUrl = if (cloudMonographRepository != null) {
+            val isPasswordProtected = !current.monographPasswordHash.isNullOrBlank()
+            if (isPasswordProtected && monographPassword.isNullOrBlank()) {
+                return Result.failure(MonographPasswordRequiredException())
+            }
+            val parsedTags = current.tagsCsv.split(",")
+                .map { it.trim().removePrefix("#") }
+                .filter { it.isNotBlank() }
+            val mode = MonographSelfDestructMode.fromName(current.monographSelfDestructMode)
+            val cloudResult = cloudMonographRepository.publishOrUpdateMonograph(
+                slug = slug,
+                title = current.title,
+                entryType = current.type,
+                content = current.content.ifBlank { current.ocrExtractedText },
+                externalUrl = current.url,
+                tags = parsedTags,
+                passwordProtectionEnabled = isPasswordProtected,
+                rawPassword = monographPassword,
+                selfDestructMode = mode,
+                expiresAtMs = current.monographExpiresAt
             )
-        )
-        true
+            cloudResult.getOrElse { return Result.failure(it) }.publicUrl
+        } else {
+            current.monographUrl
+        }
+
+        database.withTransaction {
+            val latest = entryDao.getEntryById(entryId) ?: return@withTransaction
+            entryDao.updateEntry(
+                latest.copy(
+                    monographId = slug,
+                    monographUrl = finalUrl,
+                    monographPublishedAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+        return Result.success(true)
     }
 
-    suspend fun unpublishMonograph(entryId: Long) = database.withTransaction {
-        val current = entryDao.getEntryById(entryId) ?: return@withTransaction
-        entryDao.updateEntry(
-            current.copy(
-                monographId = null,
-                monographUrl = null,
-                monographPasswordHash = null,
-                monographSelfDestructMode = null,
-                monographExpiresAt = null,
-                monographPublishedAt = null,
-                updatedAt = System.currentTimeMillis()
+    suspend fun unpublishMonograph(
+        entryId: Long,
+        allowLocalFallbackOnAuthMissing: Boolean = false
+    ): Result<Unit> {
+        val current = entryDao.getEntryById(entryId) ?: return Result.success(Unit)
+        val slug = current.monographId
+        val isLegacyPlaceholder = current.monographUrl.orEmpty().startsWith("https://omnisave.app/")
+        if (!slug.isNullOrBlank() && !isLegacyPlaceholder && cloudMonographRepository != null) {
+            val cloudDelete = cloudMonographRepository.deleteMonograph(slug)
+            if (cloudDelete.isFailure && !allowLocalFallbackOnAuthMissing) {
+                return cloudDelete
+            }
+        }
+        database.withTransaction {
+            val latest = entryDao.getEntryById(entryId) ?: return@withTransaction
+            entryDao.updateEntry(
+                latest.copy(
+                    monographId = null,
+                    monographUrl = null,
+                    monographPasswordHash = null,
+                    monographSelfDestructMode = null,
+                    monographExpiresAt = null,
+                    monographPublishedAt = null,
+                    updatedAt = System.currentTimeMillis()
+                )
             )
-        )
+        }
+        return Result.success(Unit)
     }
 
     suspend fun expireDueMonographs(): Int =
@@ -799,6 +930,34 @@ class OmniSaveRepository(
     suspend fun setAutoOcrEnabled(enabled: Boolean) = prefsStore.setAutoOcrEnabled(enabled)
 
     suspend fun addCustomTag(rawTag: String): String? = prefsStore.addCustomTag(rawTag)
+
+    suspend fun deleteTagFromWorkspace(rawTag: String) {
+        val cleanTarget = com.example.service.DocumentFormatEngine.normalizeUtf8(
+            rawTag.trim().removePrefix("#").trim()
+        )
+        if (cleanTarget.isBlank()) return
+
+        prefsStore.removeCustomTag(cleanTarget)
+        database.withTransaction {
+            val now = System.currentTimeMillis()
+            val allEntries = entryDao.getAllEntriesOnce()
+            allEntries.forEach { entry ->
+                val currentTags = entry.tagsCsv
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                if (currentTags.any { it.equals(cleanTarget, ignoreCase = true) }) {
+                    val remaining = currentTags.filterNot { it.equals(cleanTarget, ignoreCase = true) }
+                    entryDao.updateEntry(
+                        entry.copy(
+                            tagsCsv = remaining.joinToString(", "),
+                            updatedAt = now
+                        )
+                    )
+                }
+            }
+        }
+    }
 
     suspend fun setAppLockSecret(
         secret: String,

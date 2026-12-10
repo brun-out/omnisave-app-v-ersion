@@ -58,6 +58,17 @@
                 <data android:scheme="omnisave" />
             </intent-filter>
 
+            <!-- Android App Links for hosted Monographs (https://<project-id>.web.app/monograph/{slug}) -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="@string/monograph_hosting_host"
+                    android:pathPrefix="/monograph" />
+            </intent-filter>
+
             <!-- Receive shared links, plain text, images, Markdown, PDF, and DOC/DOCX -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

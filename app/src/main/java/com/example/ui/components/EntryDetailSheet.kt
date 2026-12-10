@@ -145,7 +145,8 @@ fun EntryDetailDialog(
     onDeleteForever: () -> Unit,
     onOpenUrlInNewWindow: (String) -> Unit,
     onRefreshLinkPreview: () -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    isPublishingMonograph: Boolean = false
 ) {
     BackHandler(onBack = onClose)
 
@@ -446,6 +447,14 @@ fun EntryDetailDialog(
                             }
                         }
 
+                        if (isPublishingMonograph) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("monograph_sync_progress")
+                            )
+                        }
+
                         val publishedUrl = entry.monographUrl
                         if (publishedUrl.isNullOrBlank()) {
                             Text(
@@ -455,13 +464,14 @@ fun EntryDetailDialog(
                             )
                             Button(
                                 onClick = { showMonographConfig = true },
+                                enabled = !isPublishingMonograph,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("detail_publish_monograph_btn")
                             ) {
                                 Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Publish as Monograph")
+                                Text(if (isPublishingMonograph) "Publishing..." else "Publish as Monograph")
                             }
                         } else {
                             Text(

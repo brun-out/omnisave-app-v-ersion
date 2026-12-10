@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.MonographPasswordRequiredException
 import com.example.data.OmniSaveRepository
 import com.example.data.PinVerifyOutcome
 import com.example.data.local.ArchiveEntryEntity
@@ -21,12 +22,20 @@ import com.example.data.model.EntryType
 import com.example.data.model.MonographSelfDestructMode
 import com.example.data.model.WorkspacePreferences
 import com.example.data.preferences.WorkspacePreferencesStore
+import com.example.data.remote.CloudMonograph
+import com.example.data.remote.CloudMonographRepository
+import com.example.service.CloudAuthUser
 import com.example.service.FileVaultManager
 import com.example.service.NoteImportManager
 import com.example.service.OcrTaggingEngine
 import com.example.service.OgMetadataFetcher
 import com.example.service.SecurityLockHelper
 import com.example.service.ZipBackupExporter
+import com.example.service.authUserFlow
+import com.example.service.toCloudAuthUser
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +44,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -60,6 +70,50 @@ data class DrawerSectionCounts(
     val trash: Int = 0
 )
 
+sealed interface PendingMonographAction {
+    data class Publish(
+        val entryId: Long,
+        val passwordEnabled: Boolean,
+        val rawPassword: String,
+        val selfDestructMode: MonographSelfDestructMode
+    ) : PendingMonographAction
+
+    data class UpdateEdit(
+        val entryId: Long,
+        val newTitle: String,
+        val newContent: String,
+        val newTags: List<String>,
+        val newFolderId: Long?
+    ) : PendingMonographAction
+
+    data class UpdateSnapshot(val entryId: Long) : PendingMonographAction
+    data class Unpublish(val entryId: Long) : PendingMonographAction
+}
+
+sealed interface PendingMonographPasswordAction {
+    data class UpdateEdit(
+        val entryId: Long,
+        val newTitle: String,
+        val newContent: String,
+        val newTags: List<String>,
+        val newFolderId: Long?
+    ) : PendingMonographPasswordAction
+
+    data class UpdateSnapshot(val entryId: Long) : PendingMonographPasswordAction
+
+    data class PublishSettings(
+        val entryId: Long,
+        val passwordEnabled: Boolean,
+        val selfDestructMode: MonographSelfDestructMode
+    ) : PendingMonographPasswordAction
+}
+
+data class RemoteMonographPreviewState(
+    val monograph: CloudMonograph? = null,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
 data class OmniSaveUiState(
     val entries: List<ArchiveEntryEntity> = emptyList(),
     val filteredEntries: List<ArchiveEntryEntity> = emptyList(),
@@ -83,7 +137,12 @@ data class OmniSaveUiState(
     val lockoutRemainingSeconds: Int = 0,
     val statusMessage: String? = null,
     val isExportingZip: Boolean = false,
-    val isImportingNotes: Boolean = false
+    val isImportingNotes: Boolean = false,
+    val cloudAuthUser: CloudAuthUser? = null,
+    val isPublishingMonograph: Boolean = false,
+    val pendingMonographSignInAction: PendingMonographAction? = null,
+    val pendingMonographPasswordAction: PendingMonographPasswordAction? = null,
+    val remoteMonographPreview: RemoteMonographPreviewState? = null
 )
 
 class OmniSaveViewModel(application: Application) : AndroidViewModel(application) {
@@ -95,6 +154,12 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
     private val ocrEngine = OcrTaggingEngine(application, fileVaultManager)
     private val zipExporter = ZipBackupExporter(application)
     private val noteImporter = NoteImportManager(application, fileVaultManager)
+    private val cloudMonographRepository: CloudMonographRepository? = runCatching {
+        if (FirebaseApp.getApps(application).isEmpty()) {
+            FirebaseApp.initializeApp(application)
+        }
+        CloudMonographRepository(application)
+    }.getOrNull()
 
     private val repository = OmniSaveRepository(
         database = database,
@@ -103,7 +168,8 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
         ogFetcher = ogFetcher,
         ocrEngine = ocrEngine,
         zipExporter = zipExporter,
-        noteImporter = noteImporter
+        noteImporter = noteImporter,
+        cloudMonographRepository = cloudMonographRepository
     )
 
     private val activeSectionFlow = MutableStateFlow(DrawerSection.NOTES)
@@ -122,6 +188,14 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
     private val statusMessageFlow = MutableStateFlow<String?>(null)
     private val isExportingZipFlow = MutableStateFlow(false)
     private val isImportingNotesFlow = MutableStateFlow(false)
+    private val isPublishingMonographFlow = MutableStateFlow(false)
+    private val pendingMonographSignInActionFlow = MutableStateFlow<PendingMonographAction?>(null)
+    private val pendingMonographPasswordActionFlow = MutableStateFlow<PendingMonographPasswordAction?>(null)
+    private val remoteMonographPreviewFlow = MutableStateFlow<RemoteMonographPreviewState?>(null)
+    private val cloudAuthUserFlow: Flow<CloudAuthUser?> = runCatching {
+        Firebase.auth.authUserFlow()
+    }.getOrElse { flowOf(null) }
+    private val monographSessionPasswords = mutableMapOf<Long, String>()
 
     private var lastBackgroundedAt: Long = 0L
     private var suppressNextBackgroundLock: Boolean = false
@@ -229,13 +303,41 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    private data class CloudMonographUiState(
+        val authUser: CloudAuthUser?,
+        val isPublishing: Boolean,
+        val pendingSignInAction: PendingMonographAction?,
+        val pendingPasswordAction: PendingMonographPasswordAction?,
+        val remotePreview: RemoteMonographPreviewState?
+    )
+
+    private val cloudMonographUiFlow = combine(
+        cloudAuthUserFlow,
+        isPublishingMonographFlow,
+        pendingMonographSignInActionFlow,
+        pendingMonographPasswordActionFlow,
+        remoteMonographPreviewFlow
+    ) { authUser, isPublishing, pendingSignIn, pendingPwd, remotePreview ->
+        CloudMonographUiState(
+            authUser = authUser,
+            isPublishing = isPublishing,
+            pendingSignInAction = pendingSignIn,
+            pendingPasswordAction = pendingPwd,
+            remotePreview = remotePreview
+        )
+    }
+
     val uiState: StateFlow<OmniSaveUiState> = combine(
         repository.entriesFlow,
         repository.foldersFlow,
         repository.mergesFlow,
         repository.preferencesFlow,
-        combine(navigationFilterFlow, modalSecurityFlow) { nav, modal -> nav to modal }
-    ) { entries, folders, merges, prefs, (nav, modal) ->
+        combine(
+            navigationFilterFlow,
+            modalSecurityFlow,
+            cloudMonographUiFlow
+        ) { nav, modal, cloud -> Triple(nav, modal, cloud) }
+    ) { entries, folders, merges, prefs, (nav, modal, cloud) ->
         val usedTags = (
             prefs.customTags +
                 entries
@@ -326,7 +428,12 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
             lockoutRemainingSeconds = modal.lockoutSeconds,
             statusMessage = modal.statusMsg,
             isExportingZip = modal.isExporting,
-            isImportingNotes = modal.isImporting
+            isImportingNotes = modal.isImporting,
+            cloudAuthUser = cloud.authUser,
+            isPublishingMonograph = cloud.isPublishing,
+            pendingMonographSignInAction = cloud.pendingSignInAction,
+            pendingMonographPasswordAction = cloud.pendingPasswordAction,
+            remoteMonographPreview = cloud.remotePreview
         )
     }.stateIn(
         scope = viewModelScope,
@@ -368,6 +475,18 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
             if (added != null) {
                 statusMessageFlow.value = "Tag #$added added"
             }
+        }
+    }
+
+    fun deleteManualTag(rawTag: String) {
+        val clean = rawTag.trim().removePrefix("#").trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            if (selectedTagFlow.value.equals(clean, ignoreCase = true)) {
+                selectedTagFlow.value = null
+            }
+            repository.deleteTagFromWorkspace(clean)
+            statusMessageFlow.value = "Tag #$clean deleted"
         }
     }
 
@@ -571,19 +690,30 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
                                     }
                                 }
                                 "monograph" -> {
-                                    val target = seg?.let { slug ->
-                                        entries.firstOrNull { it.monographId == slug }
-                                    }
-                                    if (target != null) {
-                                        openMonographPreview(target.id)
+                                    if (!seg.isNullOrBlank()) {
+                                        openMonographBySlug(seg)
                                     } else {
-                                        statusMessageFlow.value = "Monograph not found in local vault"
+                                        statusMessageFlow.value = "Invalid Monograph link"
                                     }
                                 }
                             }
                         }
                     }
                     "http", "https" -> {
+                        val host = dataUri.host?.lowercase().orEmpty()
+                        val pathSegments = dataUri.pathSegments.orEmpty()
+                        val hostingHost = getApplication<Application>()
+                            .getString(com.example.R.string.monograph_hosting_host)
+                            .lowercase()
+                        val isHostedMonograph = (host == hostingHost ||
+                            host.endsWith(".web.app") ||
+                            host.endsWith(".firebaseapp.com")) &&
+                            pathSegments.size >= 2 &&
+                            pathSegments[0] == "monograph"
+                        if (isHostedMonograph) {
+                            openMonographBySlug(pathSegments[1])
+                            return
+                        }
                         viewModelScope.launch {
                             repository.createEntry(
                                 type = EntryType.LINK,
@@ -686,12 +816,52 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun openMonographBySlug(slug: String) {
+        viewModelScope.launch {
+            val entries = repository.entriesFlow.first()
+            val localTarget = entries.firstOrNull { it.monographId == slug }
+            if (localTarget != null) {
+                openMonographPreview(localTarget.id)
+                return@launch
+            }
+            val cloudRepo = cloudMonographRepository
+            if (cloudRepo == null) {
+                statusMessageFlow.value = "Monograph not found in local vault"
+                return@launch
+            }
+            remoteMonographPreviewFlow.value = RemoteMonographPreviewState(isLoading = true)
+            cloudRepo.fetchRemoteMonograph(slug)
+                .onSuccess { remote ->
+                    if (remote == null) {
+                        remoteMonographPreviewFlow.value = null
+                        statusMessageFlow.value = "Monograph is unavailable or has expired"
+                    } else {
+                        remoteMonographPreviewFlow.value = RemoteMonographPreviewState(monograph = remote)
+                    }
+                }
+                .onFailure { err ->
+                    remoteMonographPreviewFlow.value = null
+                    statusMessageFlow.value = err.localizedMessage ?: "Failed to load Monograph"
+                }
+        }
+    }
+
+    fun closeRemoteMonographPreview(consumeAfterView: Boolean = false) {
+        val current = remoteMonographPreviewFlow.value?.monograph
+        remoteMonographPreviewFlow.value = null
+        if (consumeAfterView && current != null && current.selfDestructMode == MonographSelfDestructMode.AFTER_VIEW.name) {
+            viewModelScope.launch {
+                cloudMonographRepository?.markAfterViewConsumed(current.slug)
+            }
+        }
+    }
+
     fun openMonographPreview(entryId: Long) {
         viewModelScope.launch {
             val entry = uiState.value.entries.firstOrNull { it.id == entryId } ?: return@launch
             val expiresAt = entry.monographExpiresAt
             if (expiresAt != null && System.currentTimeMillis() >= expiresAt) {
-                repository.unpublishMonograph(entry.id)
+                repository.unpublishMonograph(entry.id, allowLocalFallbackOnAuthMissing = true)
                 statusMessageFlow.value = "Monograph expired and was unpublished"
                 return@launch
             }
@@ -709,7 +879,7 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
         val timeExpired = expiresAt != null && System.currentTimeMillis() >= expiresAt
         if (mode == MonographSelfDestructMode.AFTER_VIEW || timeExpired) {
             viewModelScope.launch {
-                repository.unpublishMonograph(entry.id)
+                repository.unpublishMonograph(entry.id, allowLocalFallbackOnAuthMissing = true)
                 if (previewingMonographEntryIdFlow.value == entry.id) {
                     previewingMonographEntryIdFlow.value = null
                 }
@@ -974,23 +1144,117 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
         pendingLockSetupEntryIdFlow.value = null
     }
 
+    private fun isCloudSignedIn(): Boolean =
+        runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+
+    fun dismissPendingMonographSignIn() {
+        pendingMonographSignInActionFlow.value = null
+    }
+
+    fun dismissPendingMonographPassword() {
+        pendingMonographPasswordActionFlow.value = null
+    }
+
+    fun completePendingMonographSignIn() {
+        val pending = pendingMonographSignInActionFlow.value ?: return
+        pendingMonographSignInActionFlow.value = null
+        when (pending) {
+            is PendingMonographAction.Publish -> publishMonograph(
+                entryId = pending.entryId,
+                passwordEnabled = pending.passwordEnabled,
+                rawPassword = pending.rawPassword,
+                selfDestructMode = pending.selfDestructMode
+            )
+            is PendingMonographAction.UpdateEdit -> saveEditAndUpdateMonograph(
+                entryId = pending.entryId,
+                newTitle = pending.newTitle,
+                newContent = pending.newContent,
+                newTags = pending.newTags,
+                newFolderId = pending.newFolderId
+            )
+            is PendingMonographAction.UpdateSnapshot -> updatePublishedMonograph(pending.entryId)
+            is PendingMonographAction.Unpublish -> unpublishMonograph(pending.entryId)
+        }
+    }
+
+    fun submitPendingMonographPassword(password: String) {
+        val pending = pendingMonographPasswordActionFlow.value ?: return
+        val clean = password
+        if (clean.isBlank()) return
+        pendingMonographPasswordActionFlow.value = null
+        when (pending) {
+            is PendingMonographPasswordAction.UpdateEdit -> {
+                monographSessionPasswords[pending.entryId] = clean
+                saveEditAndUpdateMonograph(
+                    entryId = pending.entryId,
+                    newTitle = pending.newTitle,
+                    newContent = pending.newContent,
+                    newTags = pending.newTags,
+                    newFolderId = pending.newFolderId
+                )
+            }
+            is PendingMonographPasswordAction.UpdateSnapshot -> {
+                monographSessionPasswords[pending.entryId] = clean
+                updatePublishedMonograph(pending.entryId)
+            }
+            is PendingMonographPasswordAction.PublishSettings -> {
+                monographSessionPasswords[pending.entryId] = clean
+                publishMonograph(
+                    entryId = pending.entryId,
+                    passwordEnabled = pending.passwordEnabled,
+                    rawPassword = clean,
+                    selfDestructMode = pending.selfDestructMode
+                )
+            }
+        }
+    }
+
     fun publishMonograph(
         entryId: Long,
         passwordEnabled: Boolean,
         rawPassword: String,
         selfDestructMode: MonographSelfDestructMode
     ) {
-        viewModelScope.launch {
-            val url = repository.publishMonograph(
+        if (cloudMonographRepository != null && !isCloudSignedIn()) {
+            pendingMonographSignInActionFlow.value = PendingMonographAction.Publish(
                 entryId = entryId,
-                passwordProtectionEnabled = passwordEnabled,
+                passwordEnabled = passwordEnabled,
                 rawPassword = rawPassword,
                 selfDestructMode = selfDestructMode
             )
-            statusMessageFlow.value = if (url != null) {
-                "Monograph published"
-            } else {
-                "Could not publish Monograph"
+            return
+        }
+        val effectivePassword = if (passwordEnabled) {
+            rawPassword.takeIf { it.isNotBlank() } ?: monographSessionPasswords[entryId].orEmpty()
+        } else {
+            ""
+        }
+        if (passwordEnabled && effectivePassword.isNotBlank()) {
+            monographSessionPasswords[entryId] = effectivePassword
+        } else if (!passwordEnabled) {
+            monographSessionPasswords.remove(entryId)
+        }
+        viewModelScope.launch {
+            isPublishingMonographFlow.value = true
+            val result = repository.publishMonograph(
+                entryId = entryId,
+                passwordProtectionEnabled = passwordEnabled,
+                rawPassword = effectivePassword,
+                selfDestructMode = selfDestructMode
+            )
+            isPublishingMonographFlow.value = false
+            result.onSuccess {
+                statusMessageFlow.value = "Monograph published to cloud"
+            }.onFailure { err ->
+                if (err is MonographPasswordRequiredException) {
+                    pendingMonographPasswordActionFlow.value = PendingMonographPasswordAction.PublishSettings(
+                        entryId = entryId,
+                        passwordEnabled = passwordEnabled,
+                        selfDestructMode = selfDestructMode
+                    )
+                } else {
+                    statusMessageFlow.value = err.localizedMessage ?: "Could not publish Monograph"
+                }
             }
         }
     }
@@ -1002,33 +1266,95 @@ class OmniSaveViewModel(application: Application) : AndroidViewModel(application
         newTags: List<String>,
         newFolderId: Long?
     ) {
-        viewModelScope.launch {
-            val ok = repository.saveEditAndRefreshMonograph(
+        val currentEntry = uiState.value.entries.firstOrNull { it.id == entryId }
+        val hasMonograph = currentEntry != null && !currentEntry.monographUrl.isNullOrBlank()
+        if (hasMonograph && cloudMonographRepository != null && !isCloudSignedIn()) {
+            pendingMonographSignInActionFlow.value = PendingMonographAction.UpdateEdit(
                 entryId = entryId,
                 newTitle = newTitle,
                 newContent = newContent,
                 newTags = newTags,
                 newFolderId = newFolderId
             )
-            statusMessageFlow.value = if (ok) {
-                "Saved & updated Monograph snapshot"
-            } else {
-                "Failed to update Monograph"
+            return
+        }
+        viewModelScope.launch {
+            isPublishingMonographFlow.value = hasMonograph
+            val cachedPassword = monographSessionPasswords[entryId]
+            val result = repository.saveEditAndRefreshMonograph(
+                entryId = entryId,
+                newTitle = newTitle,
+                newContent = newContent,
+                newTags = newTags,
+                newFolderId = newFolderId,
+                monographPassword = cachedPassword
+            )
+            isPublishingMonographFlow.value = false
+            result.onSuccess { updated ->
+                statusMessageFlow.value = if (updated) {
+                    "Saved & updated Monograph snapshot"
+                } else {
+                    "Saved edit"
+                }
+            }.onFailure { err ->
+                if (err is MonographPasswordRequiredException) {
+                    pendingMonographPasswordActionFlow.value = PendingMonographPasswordAction.UpdateEdit(
+                        entryId = entryId,
+                        newTitle = newTitle,
+                        newContent = newContent,
+                        newTags = newTags,
+                        newFolderId = newFolderId
+                    )
+                } else {
+                    statusMessageFlow.value = err.localizedMessage ?: "Failed to update Monograph"
+                }
             }
         }
     }
 
     fun updatePublishedMonograph(entryId: Long) {
+        if (cloudMonographRepository != null && !isCloudSignedIn()) {
+            pendingMonographSignInActionFlow.value = PendingMonographAction.UpdateSnapshot(entryId)
+            return
+        }
         viewModelScope.launch {
-            val ok = repository.updatePublishedMonographSnapshot(entryId)
-            statusMessageFlow.value = if (ok) "Monograph snapshot updated" else "Failed to update Monograph"
+            isPublishingMonographFlow.value = true
+            val result = repository.updatePublishedMonographSnapshot(
+                entryId = entryId,
+                monographPassword = monographSessionPasswords[entryId]
+            )
+            isPublishingMonographFlow.value = false
+            result.onSuccess { ok ->
+                statusMessageFlow.value = if (ok) "Monograph snapshot updated" else "Failed to update Monograph"
+            }.onFailure { err ->
+                if (err is MonographPasswordRequiredException) {
+                    pendingMonographPasswordActionFlow.value = PendingMonographPasswordAction.UpdateSnapshot(entryId)
+                } else {
+                    statusMessageFlow.value = err.localizedMessage ?: "Failed to update Monograph"
+                }
+            }
         }
     }
 
     fun unpublishMonograph(entryId: Long) {
+        val currentEntry = uiState.value.entries.firstOrNull { it.id == entryId }
+        val isCloudUrl = currentEntry != null &&
+            !currentEntry.monographId.isNullOrBlank() &&
+            !currentEntry.monographUrl.orEmpty().startsWith("https://omnisave.app/")
+        if (isCloudUrl && cloudMonographRepository != null && !isCloudSignedIn()) {
+            pendingMonographSignInActionFlow.value = PendingMonographAction.Unpublish(entryId)
+            return
+        }
         viewModelScope.launch {
-            repository.unpublishMonograph(entryId)
-            statusMessageFlow.value = "Monograph unpublished"
+            isPublishingMonographFlow.value = true
+            val result = repository.unpublishMonograph(entryId)
+            isPublishingMonographFlow.value = false
+            result.onSuccess {
+                monographSessionPasswords.remove(entryId)
+                statusMessageFlow.value = "Monograph unpublished"
+            }.onFailure { err ->
+                statusMessageFlow.value = err.localizedMessage ?: "Could not unpublish Monograph"
+            }
         }
     }
 

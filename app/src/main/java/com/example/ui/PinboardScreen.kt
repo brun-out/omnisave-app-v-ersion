@@ -35,11 +35,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -89,10 +91,13 @@ import com.example.ui.components.EntryDetailDialog
 import com.example.ui.components.FolderMergeDialog
 import com.example.ui.components.FoldersDrawerContent
 import com.example.ui.components.MonographPreviewDialog
+import com.example.ui.components.MonographSignInPromptDialog
+import com.example.ui.components.MonographUpdatePasswordDialog
 import com.example.ui.components.NewFolderDialog
 import com.example.ui.components.PinboardBackgroundLayer
 import com.example.ui.components.PinnedArchiveCard
 import com.example.ui.components.RedThreadOverlay
+import com.example.ui.components.RemoteMonographPreviewDialog
 import com.example.ui.components.UnlockEntryDialog
 import com.example.ui.theme.LocalOmniSaveBoardPalette
 import kotlinx.coroutines.launch
@@ -116,6 +121,7 @@ fun PinboardScreen(
     var showMergeFoldersDialog by remember { mutableStateOf(false) }
     var showCreateTagDialog by remember { mutableStateOf(false) }
     var newTagInput by remember { mutableStateOf("") }
+    var tagPendingDelete by remember { mutableStateOf<String?>(null) }
     var showAddEntryModal by remember { mutableStateOf(false) }
     var addEntryInitialType by remember { mutableStateOf(EntryType.NOTE) }
 
@@ -399,7 +405,9 @@ fun PinboardScreen(
                                         label = "#$tag",
                                         selected = isSelected,
                                         onClick = { viewModel.toggleTagFilter(tag) },
-                                        testTag = "tag_pill_$tag"
+                                        testTag = "tag_pill_$tag",
+                                        onDelete = { tagPendingDelete = tag },
+                                        deleteTestTag = "delete_tag_btn_$tag"
                                     )
                                 }
                             }
@@ -611,6 +619,43 @@ fun PinboardScreen(
         )
     }
 
+    tagPendingDelete?.let { pendingTag ->
+        AlertDialog(
+            onDismissRequest = { tagPendingDelete = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Delete Tag") },
+            text = {
+                Text("Delete \"#$pendingTag\"? It will be removed from the tag bar and from all notes.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteManualTag(pendingTag)
+                        tagPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_manual_tag_btn")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { tagPendingDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     if (showNewFolderDialog) {
         NewFolderDialog(
             onDismiss = { showNewFolderDialog = false },
@@ -742,7 +787,30 @@ fun PinboardScreen(
             onDeleteForever = { viewModel.deleteEntryPermanently(detailEntry) },
             onOpenUrlInNewWindow = openUrlSmart,
             onRefreshLinkPreview = { viewModel.refreshLinkMetadata(detailEntry.id) },
-            onMessage = { viewModel.postStatusMessage(it) }
+            onMessage = { viewModel.postStatusMessage(it) },
+            isPublishingMonograph = state.isPublishingMonograph
+        )
+    }
+
+    if (state.pendingMonographSignInAction != null) {
+        MonographSignInPromptDialog(
+            onAuthSuccess = { viewModel.completePendingMonographSignIn() },
+            onAuthError = { msg -> viewModel.postStatusMessage(msg) },
+            onDismiss = { viewModel.dismissPendingMonographSignIn() }
+        )
+    }
+
+    if (state.pendingMonographPasswordAction != null) {
+        MonographUpdatePasswordDialog(
+            onConfirmPassword = { pwd -> viewModel.submitPendingMonographPassword(pwd) },
+            onDismiss = { viewModel.dismissPendingMonographPassword() }
+        )
+    }
+
+    state.remoteMonographPreview?.let { remoteState ->
+        RemoteMonographPreviewDialog(
+            previewState = remoteState,
+            onDismiss = { consumeAfterView -> viewModel.closeRemoteMonographPreview(consumeAfterView) }
         )
     }
 }
@@ -752,7 +820,9 @@ private fun TagFilterPill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    onDelete: (() -> Unit)? = null,
+    deleteTestTag: String? = null
 ) {
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.primary
@@ -773,11 +843,15 @@ private fun TagFilterPill(
     Row(
         modifier = Modifier
             .heightIn(min = 36.dp)
+            .minimumInteractiveComponentSize()
             .clip(CircleShape)
             .background(containerColor)
             .border(width = 1.dp, color = borderColor, shape = CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(
+                start = 12.dp,
+                end = if (onDelete != null) 2.dp else 12.dp
+            )
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -798,6 +872,26 @@ private fun TagFilterPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (onDelete != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable(onClick = onDelete)
+                    .padding(6.dp)
+                    .let { mod ->
+                        if (!deleteTestTag.isNullOrBlank()) mod.testTag(deleteTestTag) else mod
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = "Delete tag $label",
+                    tint = contentColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
 
