@@ -61,12 +61,20 @@ fun OmniSaveTheme(
     preferences: WorkspacePreferences,
     content: @Composable () -> Unit
 ) {
-    // Decoupled dark mode ensures Custom Wallpaper preserves Dark Mode cleanly
-    val isDark = preferences.isDarkMode || preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK
+    val isDark = preferences.isDarkMode ||
+        preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK ||
+        preferences.themeMode == BoardThemeMode.MATTE_DARK ||
+        preferences.themeMode == BoardThemeMode.OLED_MIX
     val isWallpaperActive = preferences.themeMode == BoardThemeMode.CUSTOM_WALLPAPER &&
         !preferences.customWallpaperPath.isNullOrBlank()
     val isWallpaperDarkGlass = isDark && isWallpaperActive
-    val isOled = isDark && preferences.pureBlackOled && !isWallpaperDarkGlass
+    val isMatteDark = isDark && preferences.themeMode == BoardThemeMode.MATTE_DARK && !isWallpaperDarkGlass
+    val isOledMix = isDark && preferences.themeMode == BoardThemeMode.OLED_MIX && !isWallpaperDarkGlass
+    val isWarmCream = !isDark && preferences.themeMode == BoardThemeMode.WARM_CREAM
+    val isOled = isDark &&
+        !isMatteDark &&
+        !isWallpaperDarkGlass &&
+        (isOledMix || preferences.pureBlackOled)
 
     val palette = preferences.accentPalette
     val accentPrimary = Color(palette.primaryHex)
@@ -79,34 +87,64 @@ fun OmniSaveTheme(
             primary = accentPrimary,
             onPrimary = accentOnPrimary,
             primaryContainer = accentPrimary.copy(alpha = 0.24f),
-            onPrimaryContainer = DarkOnSurface,
+            onPrimaryContainer = if (isMatteDark) MatteDarkOnSurface else DarkOnSurface,
             secondary = accentSecondary,
             onSecondary = accentOnPrimary,
             secondaryContainer = when {
                 isWallpaperDarkGlass -> WallpaperDarkGlass
+                isMatteDark -> MatteDarkVariant
+                isOledMix -> Color(0xFF1B1E26)
                 isOled -> OledSurfaceVariant
                 else -> DarkSlateVariant
             },
-            onSecondaryContainer = DarkOnSurface,
-            background = if (isOled || isWallpaperDarkGlass) OledPureBlack else DarkSlateBase,
-            onBackground = DarkOnSurface,
+            onSecondaryContainer = if (isMatteDark) MatteDarkOnSurface else DarkOnSurface,
+            background = when {
+                isMatteDark -> MatteDarkBase
+                isOled || isWallpaperDarkGlass -> OledPureBlack
+                else -> DarkSlateBase
+            },
+            onBackground = if (isMatteDark) MatteDarkOnSurface else DarkOnSurface,
             surface = when {
                 isWallpaperDarkGlass -> WallpaperDarkGlass
+                isMatteDark -> MatteDarkSurface
+                isOledMix -> Color(0xFF12141A)
                 isOled -> OledPureBlack
                 else -> DarkSlateSurface
             },
-            onSurface = DarkOnSurface,
+            onSurface = if (isMatteDark) MatteDarkOnSurface else DarkOnSurface,
             surfaceVariant = when {
                 isWallpaperDarkGlass -> Color(0xCC121216)
+                isMatteDark -> MatteDarkVariant
+                isOledMix -> Color(0xFF1B1E26)
                 isOled -> OledSurfaceVariant
                 else -> DarkSlateVariant
             },
-            onSurfaceVariant = Color(0xFFD0D6E0),
+            onSurfaceVariant = if (isMatteDark) MatteDarkOnSurfaceVariant else Color(0xFFD0D6E0),
             outline = when {
                 isWallpaperDarkGlass -> WallpaperDarkGlassBorder
+                isMatteDark -> MatteDarkOutline
+                isOledMix -> Color(0xFF2A2E3B)
                 isOled -> OledOutline
                 else -> DarkOutline
             }
+        )
+    } else if (isWarmCream) {
+        lightColorScheme(
+            primary = accentPrimary,
+            onPrimary = accentOnPrimary,
+            primaryContainer = accentPrimary.copy(alpha = 0.14f),
+            onPrimaryContainer = WarmCreamOnSurface,
+            secondary = accentSecondary,
+            onSecondary = accentOnPrimary,
+            secondaryContainer = WarmCreamVariant,
+            onSecondaryContainer = WarmCreamOnSurface,
+            background = WarmCreamBase,
+            onBackground = WarmCreamOnSurface,
+            surface = WarmCreamSurface,
+            onSurface = WarmCreamOnSurface,
+            surfaceVariant = WarmCreamVariant,
+            onSurfaceVariant = WarmCreamOnSurfaceVariant,
+            outline = WarmCreamOutline
         )
     } else {
         lightColorScheme(
@@ -138,6 +176,22 @@ fun OmniSaveTheme(
                 Color(0xDE241D16),
                 Color(0xDE1E182F)
             )
+            isMatteDark -> listOf(
+                StickyMatteSand,
+                StickyMatteSage,
+                StickyMatteSlate,
+                StickyMattePlum,
+                StickyMatteClay,
+                StickyMatteIndigo
+            )
+            isOledMix -> listOf(
+                Color(0xFF171920),
+                Color(0xFF151C1A),
+                Color(0xFF151A24),
+                Color(0xFF1E171D),
+                Color(0xFF1B1815),
+                Color(0xFF181724)
+            )
             isOled -> listOf(
                 Color(0xFF201B0F),
                 Color(0xFF122119),
@@ -164,17 +218,21 @@ fun OmniSaveTheme(
             threadColor = threadBase,
             pushpinColor = accentPrimary,
             starGold = Color(0xFFFFCA28),
-            cardTextPrimary = Color(0xFFF5F7FA),
-            cardTextSecondary = Color(0xFFD5DCE6),
+            cardTextPrimary = if (isMatteDark) MatteDarkOnSurface else Color(0xFFF5F7FA),
+            cardTextSecondary = if (isMatteDark) MatteDarkOnSurfaceVariant else Color(0xFFD5DCE6),
             stickyColors = darkStickies,
             frostedCardAlpha = if (isWallpaperDarkGlass) 0.90f else 1f,
             surfaceGlassColor = when {
                 isWallpaperDarkGlass -> WallpaperDarkGlass
+                isMatteDark -> MatteDarkSurface.copy(alpha = 0.96f)
+                isOledMix -> Color(0xFF101218)
                 isOled -> Color(0xFF0E1015)
                 else -> DarkSlateSurface.copy(alpha = 0.96f)
             },
             hairlineBorderColor = when {
                 isWallpaperDarkGlass -> WallpaperDarkGlassBorder
+                isMatteDark -> MatteDarkOutline
+                isOledMix -> Color(0xFF2A2E3B)
                 isOled -> OledOutline
                 else -> Color(0xFF424C60)
             }
@@ -194,21 +252,35 @@ fun OmniSaveTheme(
             threadColor = threadBase,
             pushpinColor = accentPrimary,
             starGold = PushpinBrass,
-            cardTextPrimary = DaylightOnSurface,
-            cardTextSecondary = Color(0xFF5A4E44),
-            stickyColors = listOf(
-                StickyButterLight,
-                StickyMintLight,
-                StickySkyLight,
-                StickyBlushLight,
-                StickyKraftLight,
-                StickyLavenderLight
-            ),
+            cardTextPrimary = if (isWarmCream) WarmCreamOnSurface else DaylightOnSurface,
+            cardTextSecondary = if (isWarmCream) WarmCreamOnSurfaceVariant else Color(0xFF5A4E44),
+            stickyColors = if (isWarmCream) {
+                listOf(
+                    StickyCreamButter,
+                    StickyCreamSage,
+                    StickyCreamSand,
+                    StickyCreamRose,
+                    StickyCreamMist,
+                    StickyCreamOat
+                )
+            } else {
+                listOf(
+                    StickyButterLight,
+                    StickyMintLight,
+                    StickySkyLight,
+                    StickyBlushLight,
+                    StickyKraftLight,
+                    StickyLavenderLight
+                )
+            },
             frostedCardAlpha = cardAlpha,
-            surfaceGlassColor = DaylightSurface.copy(
-                alpha = if (isWallpaperActive || preferences.themeMode == BoardThemeMode.TRANSPARENT) 0.88f else 0.95f
-            ),
-            hairlineBorderColor = DaylightOutline.copy(alpha = 0.65f)
+            surfaceGlassColor = when {
+                isWarmCream -> WarmCreamSurface.copy(alpha = 0.96f)
+                isWallpaperActive || preferences.themeMode == BoardThemeMode.TRANSPARENT ->
+                    DaylightSurface.copy(alpha = 0.88f)
+                else -> DaylightSurface.copy(alpha = 0.95f)
+            },
+            hairlineBorderColor = if (isWarmCream) WarmCreamOutline else DaylightOutline.copy(alpha = 0.65f)
         )
     }
 

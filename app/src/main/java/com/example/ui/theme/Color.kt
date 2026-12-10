@@ -16,11 +16,41 @@ val DarkSlateVariant = Color(0xFF1E2430)
 val DarkOnSurface = Color(0xFFFFFFFF)
 val DarkOutline = Color(0xFF343D4D)
 
-// Pure Black OLED Tokens
+// Pure Black OLED & OLED Mix Tokens
 val OledPureBlack = Color(0xFF000000)
 val OledElevatedSurface = Color(0xFF14161D)
 val OledSurfaceVariant = Color(0xFF191C24)
 val OledOutline = Color(0xFF3E4556)
+
+// Minimalist Warm Cream Tokens
+val WarmCreamBase = Color(0xFFFAF6EE)
+val WarmCreamSurface = Color(0xFFFFFDF9)
+val WarmCreamVariant = Color(0xFFF2ECE1)
+val WarmCreamOnSurface = Color(0xFF231F1A)
+val WarmCreamOnSurfaceVariant = Color(0xFF5F5549)
+val WarmCreamOutline = Color(0xFFE2D9C8)
+
+val StickyCreamButter = Color(0xFFFFF8DF)
+val StickyCreamSage = Color(0xFFEDF4EC)
+val StickyCreamSand = Color(0xFFF7EFE4)
+val StickyCreamRose = Color(0xFFFAECEB)
+val StickyCreamMist = Color(0xFFEDF2F7)
+val StickyCreamOat = Color(0xFFF4EFE6)
+
+// Matte Dark Tokens
+val MatteDarkBase = Color(0xFF15171C)
+val MatteDarkSurface = Color(0xFF1D2027)
+val MatteDarkVariant = Color(0xFF252932)
+val MatteDarkOnSurface = Color(0xFFF2F4F8)
+val MatteDarkOnSurfaceVariant = Color(0xFFAEB6C4)
+val MatteDarkOutline = Color(0xFF343A47)
+
+val StickyMatteSand = Color(0xFF26231C)
+val StickyMatteSage = Color(0xFF1B2620)
+val StickyMatteSlate = Color(0xFF1C232E)
+val StickyMattePlum = Color(0xFF281E25)
+val StickyMatteClay = Color(0xFF28201C)
+val StickyMatteIndigo = Color(0xFF1F202E)
 
 // Dark Wallpaper Glass Overlay: high-legibility frosted glass
 val WallpaperDarkGlass = Color(0xDB0D1017)

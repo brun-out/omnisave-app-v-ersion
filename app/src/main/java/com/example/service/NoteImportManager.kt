@@ -186,8 +186,6 @@ class NoteImportManager(
         var manifestJsonText: String? = null
         val fallbackFiles = mutableListOf<Triple<String, String, String?>>()
 
-        val attachmentsDir = File(context.filesDir, "vault/imported_attachments").apply { mkdirs() }
-
         resolver.openInputStream(uri)?.use { rawIn ->
             ZipInputStream(rawIn).use { zip ->
                 var zipEntry = zip.nextEntry
@@ -202,15 +200,15 @@ class NoteImportManager(
                         } else if (lower.startsWith("attachments/")) {
                             val baseName = File(rawName).name.replace(Regex("[^\\p{L}\\p{M}\\p{N}._-]"), "_")
                             val entryIdPrefix = baseName.substringBefore("_").toLongOrNull()
-                            val destFile = File(attachmentsDir, "${UUID.randomUUID().toString().take(8)}_$baseName")
-                            if (destFile.canonicalPath.startsWith(attachmentsDir.canonicalPath + File.separator)) {
-                                destFile.outputStream().use { out ->
-                                    copyBounded(zip, out, maxBytes = 25 * 1024 * 1024)
-                                }
-                                if (entryIdPrefix != null) {
-                                    attachmentPathsByEntryId[entryIdPrefix] =
-                                        destFile.absolutePath to baseName.substringAfter("_", baseName)
-                                }
+                            val extractedBytes = readEntryBytes(zip, maxBytes = 25 * 1024 * 1024)
+                            val destFile = fileVaultManager.writeEncryptedAttachment(
+                                plainBytes = extractedBytes,
+                                rawFileName = baseName,
+                                subfolder = "imported_attachments"
+                            )
+                            if (destFile != null && entryIdPrefix != null) {
+                                attachmentPathsByEntryId[entryIdPrefix] =
+                                    destFile.absolutePath to baseName.substringAfter("_", baseName)
                             }
                         } else if (lower.endsWith(".md") || lower.endsWith(".markdown") ||
                             lower.endsWith(".txt") || lower.endsWith(".json") ||

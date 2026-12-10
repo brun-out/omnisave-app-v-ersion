@@ -94,6 +94,7 @@ import com.example.ui.components.MonographPreviewDialog
 import com.example.ui.components.MonographSignInPromptDialog
 import com.example.ui.components.MonographUpdatePasswordDialog
 import com.example.ui.components.NewFolderDialog
+import com.example.ui.components.OmniSaveLogoMark
 import com.example.ui.components.PinboardBackgroundLayer
 import com.example.ui.components.PinnedArchiveCard
 import com.example.ui.components.RedThreadOverlay
@@ -227,7 +228,10 @@ fun PinboardScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                PinboardBackgroundLayer(preferences = state.preferences)
+                PinboardBackgroundLayer(
+                    preferences = state.preferences,
+                    fileVaultManager = viewModel.fileVaultManager
+                )
 
                 Column(
                     modifier = Modifier
@@ -794,6 +798,7 @@ fun PinboardScreen(
 
     if (state.pendingMonographSignInAction != null) {
         MonographSignInPromptDialog(
+            currentSignedInEmail = state.cloudAuthUser?.email,
             onAuthSuccess = { viewModel.completePendingMonographSignIn() },
             onAuthError = { msg -> viewModel.postStatusMessage(msg) },
             onDismiss = { viewModel.dismissPendingMonographSignIn() }
@@ -952,10 +957,11 @@ private fun PinboardEmptyState(
                 .border(1.dp, palette.hairlineBorderColor, RoundedCornerShape(18.dp))
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                OmniSaveLogoMark(size = 52.dp)
                 Text(
                     text = when {
                         activeSection != DrawerSection.NOTES -> "No entries in ${activeSection.label}"

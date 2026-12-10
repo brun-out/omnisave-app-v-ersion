@@ -23,7 +23,10 @@ enum class BoardThemeMode(val label: String) {
     DAYLIGHT_CORK("Daylight Corkboard"),
     HIGH_CONTRAST_DARK("Pure OLED Dark"),
     TRANSPARENT("Transparent"),
-    CUSTOM_WALLPAPER("Custom Wallpaper");
+    CUSTOM_WALLPAPER("Custom Wallpaper"),
+    WARM_CREAM("Minimalist Warm Cream"),
+    MATTE_DARK("Matte Dark"),
+    OLED_MIX("Pure OLED Mix");
 
     companion object {
         fun fromName(name: String): BoardThemeMode =
@@ -84,6 +87,33 @@ enum class AccentPalette(
         onPrimaryHex = 0xFFFFFFFF,
         secondaryHex = 0xFF66A3FF,
         threadHex = 0xFF1D74FF
+    ),
+    WARM_ESPRESSO(
+        label = "Warm Espresso",
+        hexLabel = "#6B4E3D",
+        description = "Earthy roasted espresso brown tailored for Warm Cream and Matte Dark.",
+        primaryHex = 0xFF6B4E3D,
+        onPrimaryHex = 0xFFFFFFFF,
+        secondaryHex = 0xFF9C7A65,
+        threadHex = 0xFFB85C38
+    ),
+    TERRACOTTA_SAND(
+        label = "Terracotta Sand",
+        hexLabel = "#C86D51",
+        description = "Minimalist clay terracotta accent with warm editorial balance.",
+        primaryHex = 0xFFC86D51,
+        onPrimaryHex = 0xFFFFFFFF,
+        secondaryHex = 0xFFE29D87,
+        threadHex = 0xFFC86D51
+    ),
+    SAGE_OLIVE(
+        label = "Sage Olive",
+        hexLabel = "#5D7A5E",
+        description = "Calm botanical sage green for distraction-free reading and boards.",
+        primaryHex = 0xFF5D7A5E,
+        onPrimaryHex = 0xFFFFFFFF,
+        secondaryHex = 0xFF8AA88B,
+        threadHex = 0xFF5D7A5E
     );
 
     companion object {

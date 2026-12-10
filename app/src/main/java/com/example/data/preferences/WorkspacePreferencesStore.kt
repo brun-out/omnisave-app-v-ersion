@@ -2,9 +2,11 @@ package com.example.data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -17,10 +19,13 @@ import com.example.data.model.WorkspacePreferences
 import com.example.service.DocumentFormatEngine
 import com.example.service.SecurityLockHelper
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.workspaceDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "omnisave_workspace_prefs"
+    name = "omnisave_workspace_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 class WorkspacePreferencesStore(private val context: Context) {
@@ -46,50 +51,65 @@ class WorkspacePreferencesStore(private val context: Context) {
         val APP_LOCK_SALT = stringPreferencesKey("app_lock_salt")
     }
 
-    val preferencesFlow: Flow<WorkspacePreferences> = context.workspaceDataStore.data.map { prefs ->
-        val mode = BoardThemeMode.fromName(
-            prefs[Keys.THEME_MODE] ?: BoardThemeMode.DAYLIGHT_CORK.name
-        )
-        val darkMode = prefs[Keys.IS_DARK_MODE] ?: (mode == BoardThemeMode.HIGH_CONTRAST_DARK)
-        val savedLen = prefs[Keys.APP_LOCK_PIN_LENGTH] ?: 4
-        val resolvedAuthType = prefs[Keys.APP_LOCK_AUTH_TYPE]?.let { AppLockAuthType.fromName(it) }
-            ?: if (savedLen == 6) AppLockAuthType.PIN_6 else AppLockAuthType.PIN_4
-        WorkspacePreferences(
-            themeMode = mode,
-            isDarkMode = darkMode,
-            accentPalette = AccentPalette.fromName(
-                prefs[Keys.ACCENT_PALETTE] ?: AccentPalette.PURE_RED.name
-            ),
-            pureBlackOled = prefs[Keys.PURE_BLACK_OLED] ?: true,
-            preferNativeApps = prefs[Keys.PREFER_NATIVE_APPS] ?: true,
-            customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH],
-            autoOcrEnabled = prefs[Keys.AUTO_OCR_ENABLED] ?: true,
-            customTags = prefs[Keys.CUSTOM_TAGS]
-                ?.map { DocumentFormatEngine.normalizeUtf8(it.trim().removePrefix("#").trim()) }
-                ?.filter { it.isNotBlank() }
-                ?.distinctBy { it.lowercase() }
-                ?.sorted()
-                ?: emptyList(),
-            appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
-            appLockAuthType = resolvedAuthType,
-            appLockPinLength = if (resolvedAuthType == AppLockAuthType.PIN_6 || savedLen == 6) 6 else 4,
-            appLockOnLaunch = prefs[Keys.APP_LOCK_ON_LAUNCH] ?: true,
-            appLockImmediate = prefs[Keys.APP_LOCK_IMMEDIATE] ?: true,
-            appLockScreenCaptureBlocked = prefs[Keys.APP_LOCK_SCREEN_CAPTURE_BLOCKED] ?: true,
-            appLockCooldownEnabled = prefs[Keys.APP_LOCK_COOLDOWN_ENABLED] ?: true,
-            failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
-            appLockoutUntilMs = prefs[Keys.APP_LOCKOUT_UNTIL_MS] ?: 0L,
-            appLockHash = prefs[Keys.APP_LOCK_HASH],
-            appLockSalt = prefs[Keys.APP_LOCK_SALT]
-        )
-    }
+    val preferencesFlow: Flow<WorkspacePreferences> = context.workspaceDataStore.data
+        .catch { err ->
+            if (err is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw err
+            }
+        }
+        .map { prefs ->
+            val mode = BoardThemeMode.fromName(
+                prefs[Keys.THEME_MODE] ?: BoardThemeMode.DAYLIGHT_CORK.name
+            )
+            val isExplicitDarkMode = mode == BoardThemeMode.HIGH_CONTRAST_DARK ||
+                mode == BoardThemeMode.MATTE_DARK ||
+                mode == BoardThemeMode.OLED_MIX
+            val darkMode = prefs[Keys.IS_DARK_MODE] ?: isExplicitDarkMode
+            val savedLen = prefs[Keys.APP_LOCK_PIN_LENGTH] ?: 4
+            val resolvedAuthType = prefs[Keys.APP_LOCK_AUTH_TYPE]?.let { AppLockAuthType.fromName(it) }
+                ?: if (savedLen == 6) AppLockAuthType.PIN_6 else AppLockAuthType.PIN_4
+            WorkspacePreferences(
+                themeMode = mode,
+                isDarkMode = darkMode,
+                accentPalette = AccentPalette.fromName(
+                    prefs[Keys.ACCENT_PALETTE] ?: AccentPalette.PURE_RED.name
+                ),
+                pureBlackOled = prefs[Keys.PURE_BLACK_OLED] ?: true,
+                preferNativeApps = prefs[Keys.PREFER_NATIVE_APPS] ?: true,
+                customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH],
+                autoOcrEnabled = prefs[Keys.AUTO_OCR_ENABLED] ?: true,
+                customTags = prefs[Keys.CUSTOM_TAGS]
+                    ?.map { DocumentFormatEngine.normalizeUtf8(it.trim().removePrefix("#").trim()) }
+                    ?.filter { it.isNotBlank() }
+                    ?.distinctBy { it.lowercase() }
+                    ?.sorted()
+                    ?: emptyList(),
+                appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+                appLockAuthType = resolvedAuthType,
+                appLockPinLength = if (resolvedAuthType == AppLockAuthType.PIN_6 || savedLen == 6) 6 else 4,
+                appLockOnLaunch = prefs[Keys.APP_LOCK_ON_LAUNCH] ?: true,
+                appLockImmediate = prefs[Keys.APP_LOCK_IMMEDIATE] ?: true,
+                appLockScreenCaptureBlocked = prefs[Keys.APP_LOCK_SCREEN_CAPTURE_BLOCKED] ?: true,
+                appLockCooldownEnabled = prefs[Keys.APP_LOCK_COOLDOWN_ENABLED] ?: true,
+                failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
+                appLockoutUntilMs = prefs[Keys.APP_LOCKOUT_UNTIL_MS] ?: 0L,
+                appLockHash = prefs[Keys.APP_LOCK_HASH],
+                appLockSalt = prefs[Keys.APP_LOCK_SALT]
+            )
+        }
 
     suspend fun setThemeMode(mode: BoardThemeMode) {
         context.workspaceDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.name
             when (mode) {
-                BoardThemeMode.HIGH_CONTRAST_DARK -> prefs[Keys.IS_DARK_MODE] = true
-                BoardThemeMode.DAYLIGHT_CORK, BoardThemeMode.TRANSPARENT -> prefs[Keys.IS_DARK_MODE] = false
+                BoardThemeMode.HIGH_CONTRAST_DARK,
+                BoardThemeMode.MATTE_DARK,
+                BoardThemeMode.OLED_MIX -> prefs[Keys.IS_DARK_MODE] = true
+                BoardThemeMode.DAYLIGHT_CORK,
+                BoardThemeMode.TRANSPARENT,
+                BoardThemeMode.WARM_CREAM -> prefs[Keys.IS_DARK_MODE] = false
                 BoardThemeMode.CUSTOM_WALLPAPER -> Unit
             }
         }
@@ -102,10 +122,24 @@ class WorkspacePreferencesStore(private val context: Context) {
                 prefs[Keys.THEME_MODE] ?: BoardThemeMode.DAYLIGHT_CORK.name
             )
             if (currentMode != BoardThemeMode.CUSTOM_WALLPAPER) {
-                prefs[Keys.THEME_MODE] = if (enabled) {
-                    BoardThemeMode.HIGH_CONTRAST_DARK.name
+                if (enabled) {
+                    if (currentMode !in listOf(
+                            BoardThemeMode.HIGH_CONTRAST_DARK,
+                            BoardThemeMode.MATTE_DARK,
+                            BoardThemeMode.OLED_MIX
+                        )
+                    ) {
+                        prefs[Keys.THEME_MODE] = BoardThemeMode.HIGH_CONTRAST_DARK.name
+                    }
                 } else {
-                    BoardThemeMode.DAYLIGHT_CORK.name
+                    if (currentMode !in listOf(
+                            BoardThemeMode.DAYLIGHT_CORK,
+                            BoardThemeMode.WARM_CREAM,
+                            BoardThemeMode.TRANSPARENT
+                        )
+                    ) {
+                        prefs[Keys.THEME_MODE] = BoardThemeMode.DAYLIGHT_CORK.name
+                    }
                 }
             }
         }

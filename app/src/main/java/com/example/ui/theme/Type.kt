@@ -26,11 +26,11 @@ val JetBrainsMonoFontFamily = FontFamily(
 
 val Typography = Typography(
     displaySmall = TextStyle(
-        fontFamily = SilkscreenFontFamily,
-        fontWeight = FontWeight.Normal,
+        fontFamily = JakartaFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = 0.sp
+        letterSpacing = (-0.3).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = JakartaFontFamily,

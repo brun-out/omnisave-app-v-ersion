@@ -189,3 +189,11 @@ test("AFTER_VIEW monograph permits single burn consumption and denies tampering 
   // Subsequent anonymous get is rejected
   await assertFails(unauthDb.collection("monographs").doc(slug).get());
 });
+
+test("Signed-in user can check non-existent valid slug before creating monograph, unauthenticated user cannot", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(aliceDb.collection("monographs").doc("brandnew99").get());
+  await assertFails(unauthDb.collection("monographs").doc("brandnew99").get());
+});

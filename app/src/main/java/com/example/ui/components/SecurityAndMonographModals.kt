@@ -83,6 +83,7 @@ import com.example.data.model.MonographSelfDestructMode
 import com.example.service.GoogleSignInButton
 import com.example.service.MonographCryptoHelper
 import com.example.service.SecurityLockHelper
+import com.example.service.signOutFromGoogle
 import com.example.ui.RemoteMonographPreviewState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalOmniSaveBoardPalette
@@ -1373,20 +1374,33 @@ fun MonographPreviewDialog(
 
 @Composable
 fun MonographSignInPromptDialog(
+    currentSignedInEmail: String? = null,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val credentialManager = remember(context) { androidx.credentials.CredentialManager.create(context) }
     var inlineError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Public, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text("Connect Google Account", fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                text = if (currentSignedInEmail.isNullOrBlank()) "Connect Google Account" else "Verify Monograph Account",
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Sign in with Google to publish, update, or unpublish Monographs on the cloud so anyone with the link can view them.",
+                    text = if (currentSignedInEmail.isNullOrBlank()) {
+                        "Sign in with Google to publish, update, or unpublish Monographs on the cloud so anyone with the link can view them."
+                    } else {
+                        "Currently signed in as $currentSignedInEmail. Re-authenticate or switch to the original publisher Google account to sync this Monograph."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1409,9 +1423,24 @@ fun MonographSignInPromptDialog(
                     onAuthCancelled = {
                         inlineError = "Google Sign-In was cancelled. Try again when ready."
                     },
+                    label = if (currentSignedInEmail.isNullOrBlank()) "Sign in with Google" else "Continue / Switch Google Account",
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "monograph_sign_in_btn"
                 )
+                if (!currentSignedInEmail.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            signOutFromGoogle(credentialManager, scope) {
+                                inlineError = "Signed out. Tap above to choose another Google account."
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("monograph_switch_sign_out_btn")
+                    ) {
+                        Text("Sign Out Current Account")
+                    }
+                }
             }
         },
         confirmButton = {},

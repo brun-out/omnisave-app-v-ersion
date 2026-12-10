@@ -13,9 +13,9 @@ import org.junit.Test
 class ExampleUnitTest {
 
     @Test
-    fun colorThemes_preserveExistingFourAndIncludeHaloBlue() {
+    fun colorThemes_preserveExistingAndIncludeMinimalistEarthTones() {
         val palettes = AccentPalette.entries
-        assertEquals(5, palettes.size)
+        assertEquals(8, palettes.size)
 
         assertEquals("Pure Red", palettes[0].label)
         assertEquals("#FF0000", palettes[0].hexLabel)
@@ -36,6 +36,18 @@ class ExampleUnitTest {
         assertEquals("Halo Blue", palettes[4].label)
         assertEquals("#1D74FF", palettes[4].hexLabel)
         assertEquals(0xFF1D74FF, palettes[4].primaryHex)
+
+        assertEquals("Warm Espresso", palettes[5].label)
+        assertEquals("#6B4E3D", palettes[5].hexLabel)
+        assertEquals(0xFF6B4E3D, palettes[5].primaryHex)
+
+        assertEquals("Terracotta Sand", palettes[6].label)
+        assertEquals("#C86D51", palettes[6].hexLabel)
+        assertEquals(0xFFC86D51, palettes[6].primaryHex)
+
+        assertEquals("Sage Olive", palettes[7].label)
+        assertEquals("#5D7A5E", palettes[7].hexLabel)
+        assertEquals(0xFF5D7A5E, palettes[7].primaryHex)
     }
 
     @Test

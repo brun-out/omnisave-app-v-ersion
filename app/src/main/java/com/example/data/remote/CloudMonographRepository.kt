@@ -6,6 +6,7 @@ import androidx.annotation.Keep
 import com.example.R
 import com.example.data.model.MonographSelfDestructMode
 import com.example.service.MonographCryptoHelper
+import com.example.service.refreshFirebaseIdToken
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -95,6 +96,11 @@ data class PublishedMonographResult(
     val expiresAtMs: Long?
 )
 
+class MonographAuthPermissionException(
+    message: String,
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
+
 class CloudMonographRepository(
     private val db: FirebaseFirestore,
     private val hostingBaseUrl: String,
@@ -110,7 +116,7 @@ class CloudMonographRepository(
     )
 
     private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException(
+        auth.currentUser?.uid ?: throw MonographAuthPermissionException(
             "Sign in with Google to publish or update cloud Monographs."
         )
 
@@ -133,6 +139,7 @@ class CloudMonographRepository(
         val docPath = "$COLLECTION_MONOGRAPHS/$slug"
         return try {
             val uid = requireUserId()
+            refreshFirebaseIdToken(auth)
             require(slug.length in 6..64 && SLUG_REGEX.matches(slug)) {
                 "Invalid Monograph identifier."
             }
@@ -242,6 +249,20 @@ class CloudMonographRepository(
             )
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                e.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+            ) {
+                Result.failure(
+                    MonographAuthPermissionException(
+                        "Permission denied for MonoGraph sync. Sign in or switch to the author Google account.",
+                        e
+                    )
+                )
+            } else {
+                Result.failure(e)
+            }
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
@@ -252,6 +273,7 @@ class CloudMonographRepository(
         val docPath = "$COLLECTION_MONOGRAPHS/$slug"
         return try {
             val uid = requireUserId()
+            refreshFirebaseIdToken(auth)
             val docRef = db.collection(COLLECTION_MONOGRAPHS).document(slug)
             val snap = docRef.get().await()
             if (!snap.exists()) {
@@ -259,7 +281,7 @@ class CloudMonographRepository(
             }
             val owner = snap.getString("authorUid")
             if (!owner.isNullOrBlank() && owner != uid) {
-                throw IllegalStateException("Sign in with the original publisher account to unpublish.")
+                throw MonographAuthPermissionException("Sign in with the original publisher account to unpublish.")
             }
             docRef.delete().await()
             Result.success(Unit)
@@ -270,7 +292,18 @@ class CloudMonographRepository(
                 Result.success(Unit)
             } else {
                 handleFirestoreError(e, OperationType.DELETE, docPath)
-                Result.failure(e)
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                    e.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                ) {
+                    Result.failure(
+                        MonographAuthPermissionException(
+                            "Permission denied while unpublishing Monograph. Sign in with the publisher Google account.",
+                            e
+                        )
+                    )
+                } else {
+                    Result.failure(e)
+                }
             }
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)

@@ -20,7 +20,10 @@ data class ZipBackupSummary(
     val folderCount: Int
 )
 
-class ZipBackupExporter(private val context: Context) {
+class ZipBackupExporter(
+    private val context: Context,
+    private val fileVaultManager: FileVaultManager = FileVaultManager(context)
+) {
 
     suspend fun exportToUri(
         destinationUri: Uri,
@@ -106,7 +109,7 @@ class ZipBackupExporter(private val context: Context) {
                     zip.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
                     zip.closeEntry()
 
-                    entries.filter { !it.isTrashed }.forEach { entry ->
+                    for (entry in entries.filter { !it.isTrashed }) {
                         val safeTitle = entry.title
                             .ifBlank { "entry_${entry.id}" }
                             .replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
@@ -145,8 +148,9 @@ class ZipBackupExporter(private val context: Context) {
 
                         val localPath = entry.localFilePath
                         if (!localPath.isNullOrBlank()) {
-                            val file = File(localPath)
-                            if (file.exists() && file.isFile) {
+                            val decryptedBytes = fileVaultManager.readBytes(localPath)
+                            if (decryptedBytes != null) {
+                                val file = File(localPath)
                                 val attachmentName = (entry.originalFileName ?: file.name)
                                     .replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
                                 var attachmentPath = "attachments/${entry.id}_$attachmentName"
@@ -154,7 +158,7 @@ class ZipBackupExporter(private val context: Context) {
                                     attachmentPath = "attachments/${entry.id}_${file.name}"
                                 }
                                 zip.putNextEntry(ZipEntry(attachmentPath))
-                                file.inputStream().use { it.copyTo(zip) }
+                                zip.write(decryptedBytes)
                                 zip.closeEntry()
                                 exportedFilesCount++
                             }

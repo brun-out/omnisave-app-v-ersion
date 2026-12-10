@@ -77,6 +77,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -90,13 +91,15 @@ import com.example.data.model.WorkspacePreferences
 import com.example.service.FileVaultManager
 import com.example.ui.theme.CorkWarmEdge
 import com.example.ui.theme.DarkSlateBase
+import com.example.ui.theme.JakartaFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalOmniSaveBoardPalette
+import com.example.ui.theme.MatteDarkBase
 import com.example.ui.theme.OledPureBlack
-import com.example.ui.theme.SilkscreenFontFamily
 import com.example.ui.theme.TransparentGridDark
 import com.example.ui.theme.TransparentGridLight
-import com.example.ui.theme.WallpaperDarkGlass
+import com.example.ui.theme.WarmCreamBase
+import com.example.ui.theme.WarmCreamOutline
 import java.io.File
 import java.net.URI
 import java.text.SimpleDateFormat
@@ -106,98 +109,42 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 @Composable
+fun OmniSaveLogoMark(
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp
+) {
+    val palette = LocalOmniSaveBoardPalette.current
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.28f))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+            .border(
+                width = 1.dp,
+                color = palette.hairlineBorderColor,
+                shape = RoundedCornerShape(size * 0.28f)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_omnisave_custom_logo_1796825776283),
+            contentDescription = "OmniSave logo",
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(size * 0.08f)
+                .clip(RoundedCornerShape(size * 0.22f)),
+            contentScale = ContentScale.Crop
+        )
+    }
+}
+
+@Composable
 fun OmniSaveFloppyLogo(
     modifier: Modifier = Modifier,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     onAccentColor: Color = MaterialTheme.colorScheme.onPrimary
 ) {
-    Box(
-        modifier = modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(accentColor)
-            .border(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), RoundedCornerShape(7.dp))
-    ) {
-        // Chamfered top-right floppy corner notch & bottom grip slots
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            // Upper bay recess
-            drawRoundRect(
-                color = Color.Black.copy(alpha = 0.24f),
-                topLeft = Offset(w * 0.20f, 0f),
-                size = androidx.compose.ui.geometry.Size(w * 0.56f, h * 0.38f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
-            )
-            // Metallic sliding shutter
-            drawRoundRect(
-                color = Color(0xFFD8DEE9),
-                topLeft = Offset(w * 0.30f, 0f),
-                size = androidx.compose.ui.geometry.Size(w * 0.44f, h * 0.36f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f, 3f)
-            )
-            // Shutter slot cutout
-            drawRoundRect(
-                color = accentColor.copy(alpha = 0.85f),
-                topLeft = Offset(w * 0.56f, h * 0.06f),
-                size = androidx.compose.ui.geometry.Size(w * 0.12f, h * 0.24f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f, 2f)
-            )
-            // Corner write-protect holes (bottom left & right)
-            drawRect(
-                color = Color(0xFF141824),
-                topLeft = Offset(w * 0.09f, h * 0.84f),
-                size = androidx.compose.ui.geometry.Size(w * 0.08f, h * 0.08f)
-            )
-            drawRect(
-                color = Color(0xFF141824),
-                topLeft = Offset(w * 0.83f, h * 0.84f),
-                size = androidx.compose.ui.geometry.Size(w * 0.08f, h * 0.08f)
-            )
-        }
-        // Infinity emblem (replaces any background numbers)
-        Text(
-            text = "∞",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp)
-            ),
-            color = Color(0xFF141824),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 14.dp, top = 1.dp)
-        )
-        // Center cream/gold retro sticker with pixel-font "OmniSave" label
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 5.dp, vertical = 4.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(3.dp))
-                .background(Color(0xFFFFF8E1))
-                .border(0.75.dp, Color(0xFF141824).copy(alpha = 0.25f), RoundedCornerShape(3.dp)),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(accentColor.copy(alpha = 0.72f))
-            )
-            Text(
-                text = "Omni",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = SilkscreenFontFamily,
-                    fontSize = androidx.compose.ui.unit.TextUnit(7.5f, androidx.compose.ui.unit.TextUnitType.Sp),
-                    lineHeight = androidx.compose.ui.unit.TextUnit(9f, androidx.compose.ui.unit.TextUnitType.Sp),
-                    letterSpacing = androidx.compose.ui.unit.TextUnit(0f, androidx.compose.ui.unit.TextUnitType.Sp)
-                ),
-                maxLines = 1,
-                color = Color(0xFF141824),
-                modifier = Modifier.padding(vertical = 1.dp)
-            )
-        }
-    }
+    OmniSaveLogoMark(modifier = modifier, size = 44.dp)
 }
 
 @Composable
@@ -211,20 +158,20 @@ fun OmniSaveBrandSticker(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        OmniSaveFloppyLogo(accentColor = accentColor)
+        OmniSaveLogoMark(size = 44.dp)
         Column(modifier = Modifier.weight(1f, fill = false)) {
             Text(
                 text = "OmniSave",
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = SilkscreenFontFamily,
-                    fontWeight = FontWeight.Normal
+                    fontFamily = JakartaFontFamily,
+                    fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "∞ RETRO ARCHIVE",
+                text = "Encrypted Visual Vault",
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -254,21 +201,32 @@ fun OmniSaveBrandSticker(
 @Composable
 fun PinboardBackgroundLayer(
     preferences: WorkspacePreferences,
+    fileVaultManager: FileVaultManager,
     modifier: Modifier = Modifier
 ) {
-    val isDark = preferences.isDarkMode || preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK
+    val isDark = preferences.isDarkMode ||
+        preferences.themeMode == BoardThemeMode.HIGH_CONTRAST_DARK ||
+        preferences.themeMode == BoardThemeMode.MATTE_DARK ||
+        preferences.themeMode == BoardThemeMode.OLED_MIX
     Box(modifier = modifier.fillMaxSize()) {
         when (preferences.themeMode) {
             BoardThemeMode.CUSTOM_WALLPAPER -> {
                 val path = preferences.customWallpaperPath
-                if (!path.isNullOrBlank() && File(path).exists()) {
+                val wallpaperBytes by produceState<ByteArray?>(initialValue = null, path) {
+                    value = if (!path.isNullOrBlank() && File(path).exists()) {
+                        fileVaultManager.readBytes(path)
+                    } else {
+                        null
+                    }
+                }
+                if (wallpaperBytes != null) {
                     val blurMod = if (isDark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Modifier.blur(6.dp)
                     } else {
                         Modifier
                     }
                     AsyncImage(
-                        model = File(path),
+                        model = wallpaperBytes,
                         contentDescription = "Custom pinboard wallpaper",
                         modifier = Modifier
                             .fillMaxSize()
@@ -285,6 +243,19 @@ fun PinboardBackgroundLayer(
                 } else {
                     DefaultBoardLayer(isDark = isDark, pureBlackOled = preferences.pureBlackOled)
                 }
+            }
+            BoardThemeMode.WARM_CREAM -> {
+                WarmCreamBoardLayer()
+            }
+            BoardThemeMode.MATTE_DARK -> {
+                MatteDarkBoardLayer()
+            }
+            BoardThemeMode.OLED_MIX -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(OledPureBlack)
+                )
             }
             BoardThemeMode.HIGH_CONTRAST_DARK -> {
                 DarkBoardLayer(pureBlackOled = preferences.pureBlackOled)
@@ -320,6 +291,50 @@ fun PinboardBackgroundLayer(
             BoardThemeMode.DAYLIGHT_CORK -> {
                 DefaultBoardLayer(isDark = isDark, pureBlackOled = preferences.pureBlackOled)
             }
+        }
+    }
+}
+
+@Composable
+private fun WarmCreamBoardLayer() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WarmCreamBase)
+    )
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val step = 28.dp.toPx()
+        val dotColor = WarmCreamOutline.copy(alpha = 0.55f)
+        var y = step / 2f
+        while (y < size.height) {
+            var x = step / 2f
+            while (x < size.width) {
+                drawCircle(color = dotColor, radius = 1.1.dp.toPx(), center = Offset(x, y))
+                x += step
+            }
+            y += step
+        }
+    }
+}
+
+@Composable
+private fun MatteDarkBoardLayer() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MatteDarkBase)
+    )
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val step = 30.dp.toPx()
+        val dotColor = Color.White.copy(alpha = 0.045f)
+        var y = step / 2f
+        while (y < size.height) {
+            var x = step / 2f
+            while (x < size.width) {
+                drawCircle(color = dotColor, radius = 1.1.dp.toPx(), center = Offset(x, y))
+                x += step
+            }
+            y += step
         }
     }
 }
@@ -479,6 +494,8 @@ fun PinnedArchiveCard(
     val isLockedHidden = entry.isLocked && !isEntryUnlockedInSession
 
     val cardBgResolved = when {
+        palette.themeMode == BoardThemeMode.OLED_MIX && (entryType == EntryType.IMAGE || entryType == EntryType.LINK) ->
+            Color(0xFF12141A)
         palette.isPureBlackOled && (entryType == EntryType.IMAGE || entryType == EntryType.LINK) ->
             Color(0xFF14161D)
         entryType == EntryType.IMAGE || entryType == EntryType.LINK ->
@@ -491,6 +508,19 @@ fun PinnedArchiveCard(
 
     val tags = remember(entry.tagsCsv) {
         entry.tagsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    val decryptedImageBytes by produceState<ByteArray?>(
+        initialValue = null,
+        entry.localFilePath,
+        entry.type,
+        isLockedHidden
+    ) {
+        if (!isLockedHidden && entryType == EntryType.IMAGE && !entry.localFilePath.isNullOrBlank()) {
+            value = fileVaultManager.readBytes(entry.localFilePath)
+        } else {
+            value = null
+        }
     }
 
     val pdfThumb by produceState<Bitmap?>(initialValue = null, entry.localFilePath, entry.type, isLockedHidden) {
@@ -644,22 +674,22 @@ fun PinnedArchiveCard(
                 if (!isLockedHidden) {
                     when (entryType) {
                         EntryType.IMAGE -> {
-                            val imgPath = entry.localFilePath
-                            if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+                            val imgBytes = decryptedImageBytes
+                            if (imgBytes != null) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(148.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.White)
-                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                                        .padding(3.dp)
                                 ) {
                                     AsyncImage(
-                                        model = File(imgPath),
+                                        model = imgBytes,
                                         contentDescription = entry.title,
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(RoundedCornerShape(4.dp)),
+                                            .clip(RoundedCornerShape(6.dp)),
                                         contentScale = ContentScale.Crop
                                     )
                                 }

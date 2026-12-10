@@ -99,8 +99,9 @@ service cloud.firestore {
       // gated on active status, not burn-consumed, and not time-expired.
       // Authors can always fetch their own monographs.
       allow get: if isValidSlug(slug) && (
-        (isSignedIn() && existing().authorUid == request.auth.uid) ||
+        (isSignedIn() && (resource == null || existing().authorUid == request.auth.uid)) ||
         (
+          resource != null &&
           existing().published == true &&
           existing().viewConsumed == false &&
           (!('expiresAt' in existing()) || existing().expiresAt > request.time)

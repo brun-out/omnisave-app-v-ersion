@@ -187,7 +187,20 @@ fun SettingsScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OmniSaveLogoMark(size = 32.dp)
+                        Column {
+                            Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Warm Cream, Matte Dark, Pure OLED Mix, and classic board themes.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -217,7 +230,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Pure OLED Black (#000000)", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                             Text(
-                                "True #000000 surfaces with crisp hairline borders.",
+                                "True #000000 background for Pure OLED Dark & OLED Mix.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -231,8 +244,8 @@ fun SettingsScreen(
 
                     HorizontalDivider()
 
-                    // Compact Pinboard Background selector + wallpaper upload
-                    Text("Pinboard Background", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    // Consolidated Board Themes (all existing + Minimalist Warm Cream, Matte Dark, Pure OLED Mix)
+                    Text("Board & Surface Theme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -252,7 +265,10 @@ fun SettingsScreen(
                                         onSelectThemeMode(mode)
                                     }
                                 },
-                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) }
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("board_theme_${mode.name.lowercase()}")
                             )
                         }
                     }

@@ -29,6 +29,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -77,6 +78,19 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+suspend fun refreshFirebaseIdToken(auth: FirebaseAuth = Firebase.auth): Boolean {
+    val user = auth.currentUser ?: return false
+    return try {
+        user.getIdToken(true).await()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(AUTH_TAG, "Failed to refresh Firebase ID token: ${e.message}")
+        false
+    }
+}
+
 fun attemptSilentGoogleSignIn(
     context: Context,
     credentialManager: CredentialManager = CredentialManager.create(context),
@@ -85,7 +99,10 @@ fun attemptSilentGoogleSignIn(
     onUnauthenticated: () -> Unit = {}
 ) {
     if (Firebase.auth.currentUser != null) {
-        onAuthSuccess()
+        scope.launch {
+            refreshFirebaseIdToken()
+            onAuthSuccess()
+        }
         return
     }
     val clientId = try {
@@ -110,6 +127,7 @@ fun attemptSilentGoogleSignIn(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                refreshFirebaseIdToken()
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
@@ -143,16 +161,32 @@ fun onGoogleSignInClicked(
     }
 
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
+    val primaryRequest = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
         .build()
 
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
+            val cred = try {
+                credentialManager.getCredential(activity, primaryRequest).credential
+            } catch (e: GetCredentialCancellationException) {
+                throw e
+            } catch (e: GetCredentialException) {
+                Log.w(AUTH_TAG, "Primary Sign-In with Google failed (${e.type}), falling back to Google ID picker", e)
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activity, fallbackRequest).credential
+            }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                refreshFirebaseIdToken()
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type returned by Google Sign-In")

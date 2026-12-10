@@ -6,11 +6,18 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -22,6 +29,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ui.OmniSaveViewModel
 import com.example.ui.PinboardScreen
 import com.example.ui.components.LocalPickerLockSuppressor
+import com.example.ui.components.OmniSaveLogoMark
 import com.example.ui.components.SettingsScreen
 import com.example.ui.components.VaultLockScreen
 import com.example.ui.theme.OmniSaveTheme
@@ -86,7 +94,19 @@ class MainActivity : ComponentActivity() {
                 LocalPickerLockSuppressor provides { viewModel.suppressNextBackgroundLock() }
             ) {
                 OmniSaveTheme(preferences = state.preferences) {
-                    if (state.isVaultLocked) {
+                    if (!state.preferencesLoaded) {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                OmniSaveLogoMark(size = 68.dp)
+                            }
+                        }
+                    } else if (state.isVaultLocked) {
                         VaultLockScreen(
                             authType = state.preferences.appLockAuthType,
                             pinLength = state.preferences.appLockPinLength,

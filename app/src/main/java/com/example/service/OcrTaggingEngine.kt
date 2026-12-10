@@ -39,9 +39,8 @@ class OcrTaggingEngine(
             EntryType.PDF -> {
                 if (!localFilePath.isNullOrBlank()) {
                     val selectableText = runCatching {
-                        val file = File(localFilePath)
-                        if (file.exists()) DocumentFormatEngine.extractSelectableTextFromPdfBytes(file.readBytes())
-                        else ""
+                        val bytes = fileVaultManager.readBytes(localFilePath) ?: return@runCatching ""
+                        DocumentFormatEngine.extractSelectableTextFromPdfBytes(bytes)
                     }.getOrDefault("")
                     val bitmaps = fileVaultManager.renderPdfPages(localFilePath, maxPages = 4)
                     val ocrText = buildString {
@@ -78,22 +77,32 @@ class OcrTaggingEngine(
         runCatching {
             val file = File(localPath)
             if (!file.exists()) return@withContext ""
+            val bytes = fileVaultManager.readBytes(localPath) ?: return@withContext ""
             val lower = file.name.lowercase(Locale.US)
             when {
-                lower.endsWith(".docx") -> DocumentFormatEngine.extractTextFromDocxBytes(file.readBytes())
-                lower.endsWith(".doc") -> DocumentFormatEngine.extractReadableTextFromLegacyDocBytes(file.readBytes())
-                else -> DocumentFormatEngine.normalizeUtf8(fileVaultManager.readUtf8Text(localPath, maxChars = 40_000))
+                lower.endsWith(".docx") -> DocumentFormatEngine.extractTextFromDocxBytes(bytes)
+                lower.endsWith(".doc") -> DocumentFormatEngine.extractReadableTextFromLegacyDocBytes(bytes)
+                else -> DocumentFormatEngine.normalizeUtf8(
+                    bytes.toString(Charsets.UTF_8).take(40_000)
+                )
             }
         }.getOrDefault("")
     }
 
     private suspend fun recognizeImageFile(path: String): String = withContext(Dispatchers.IO) {
-        runCatching {
-            val file = File(path)
-            if (!file.exists()) return@withContext ""
-            val image = InputImage.fromFilePath(context, Uri.fromFile(file))
+        var tempImg: File? = null
+        try {
+            val bytes = fileVaultManager.readBytes(path) ?: return@withContext ""
+            val ext = File(path).extension.takeIf { it.isNotBlank() } ?: "jpg"
+            tempImg = File.createTempFile("omnisave_ocr_", ".$ext", context.cacheDir)
+            tempImg.writeBytes(bytes)
+            val image = InputImage.fromFilePath(context, Uri.fromFile(tempImg))
             recognizeInputImage(image)
-        }.getOrDefault("")
+        } catch (_: Throwable) {
+            ""
+        } finally {
+            runCatching { tempImg?.delete() }
+        }
     }
 
     private suspend fun recognizeBitmap(bitmap: Bitmap): String {

@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
 import com.example.data.local.ArchiveEntryEntity
@@ -15,7 +16,9 @@ import com.example.data.model.MonographSelfDestructMode
 import com.example.data.model.WorkspacePreferences
 import com.example.data.preferences.WorkspacePreferencesStore
 import com.example.data.remote.CloudMonographRepository
+import com.example.service.DocumentFormatEngine
 import com.example.service.FileVaultManager
+import com.example.service.LocalVaultCrypto
 import com.example.service.NoteImportManager
 import com.example.service.OcrTaggingEngine
 import com.example.service.OgMetadataFetcher
@@ -28,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.abs
@@ -60,6 +64,9 @@ class OmniSaveRepository(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val cryptoContext: Context
+        get() = fileVaultManager.context.applicationContext
+
     private val folderDao = database.folderDao()
     private val mergeDao = database.projectMergeDao()
     private val entryDao = database.archiveEntryDao()
@@ -68,10 +75,98 @@ class OmniSaveRepository(
     val foldersFlow: Flow<List<FolderEntity>> = folderDao.observeAllFolders()
     val mergesFlow: Flow<List<ProjectMergeEntity>> = mergeDao.observeAllMerges()
     val entriesFlow: Flow<List<ArchiveEntryEntity>> = entryDao.observeAllEntries()
+        .map { list -> list.map(::decryptEntry) }
     val preferencesFlow: Flow<WorkspacePreferences> = prefsStore.preferencesFlow
 
     fun observeRevisions(entryId: Long): Flow<List<EntryRevisionEntity>> =
         revisionDao.observeRevisionsForEntry(entryId)
+            .map { list -> list.map(::decryptRevision) }
+
+    private fun encryptEntry(entry: ArchiveEntryEntity): ArchiveEntryEntity = entry.copy(
+        title = LocalVaultCrypto.encryptString(cryptoContext, entry.title),
+        content = LocalVaultCrypto.encryptString(cryptoContext, entry.content),
+        url = LocalVaultCrypto.encryptNullableString(cryptoContext, entry.url),
+        ogTitle = LocalVaultCrypto.encryptNullableString(cryptoContext, entry.ogTitle),
+        ogDescription = LocalVaultCrypto.encryptNullableString(cryptoContext, entry.ogDescription),
+        ogImageUrl = LocalVaultCrypto.encryptNullableString(cryptoContext, entry.ogImageUrl),
+        ogFaviconUrl = LocalVaultCrypto.encryptNullableString(cryptoContext, entry.ogFaviconUrl),
+        originalFileName = LocalVaultCrypto.encryptNullableString(cryptoContext, entry.originalFileName),
+        tagsCsv = LocalVaultCrypto.encryptString(cryptoContext, entry.tagsCsv),
+        ocrExtractedText = LocalVaultCrypto.encryptString(cryptoContext, entry.ocrExtractedText)
+    )
+
+    private fun decryptEntry(entry: ArchiveEntryEntity): ArchiveEntryEntity = entry.copy(
+        title = LocalVaultCrypto.decryptString(cryptoContext, entry.title, fallback = "Encrypted Note"),
+        content = LocalVaultCrypto.decryptString(cryptoContext, entry.content, fallback = ""),
+        url = LocalVaultCrypto.decryptNullableString(cryptoContext, entry.url),
+        ogTitle = LocalVaultCrypto.decryptNullableString(cryptoContext, entry.ogTitle),
+        ogDescription = LocalVaultCrypto.decryptNullableString(cryptoContext, entry.ogDescription),
+        ogImageUrl = LocalVaultCrypto.decryptNullableString(cryptoContext, entry.ogImageUrl),
+        ogFaviconUrl = LocalVaultCrypto.decryptNullableString(cryptoContext, entry.ogFaviconUrl),
+        originalFileName = LocalVaultCrypto.decryptNullableString(cryptoContext, entry.originalFileName),
+        tagsCsv = LocalVaultCrypto.decryptString(cryptoContext, entry.tagsCsv, fallback = ""),
+        ocrExtractedText = LocalVaultCrypto.decryptString(cryptoContext, entry.ocrExtractedText, fallback = "")
+    )
+
+    private fun encryptRevision(rev: EntryRevisionEntity): EntryRevisionEntity = rev.copy(
+        title = LocalVaultCrypto.encryptString(cryptoContext, rev.title),
+        content = LocalVaultCrypto.encryptString(cryptoContext, rev.content),
+        tagsCsv = LocalVaultCrypto.encryptString(cryptoContext, rev.tagsCsv),
+        summary = LocalVaultCrypto.encryptString(cryptoContext, rev.summary)
+    )
+
+    private fun decryptRevision(rev: EntryRevisionEntity): EntryRevisionEntity = rev.copy(
+        title = LocalVaultCrypto.decryptString(cryptoContext, rev.title, fallback = "Encrypted Revision"),
+        content = LocalVaultCrypto.decryptString(cryptoContext, rev.content, fallback = ""),
+        tagsCsv = LocalVaultCrypto.decryptString(cryptoContext, rev.tagsCsv, fallback = ""),
+        summary = LocalVaultCrypto.decryptString(cryptoContext, rev.summary, fallback = "")
+    )
+
+    private fun needsEntryEncryption(raw: ArchiveEntryEntity): Boolean {
+        val nonBlankPlaintext = listOfNotNull(
+            raw.title.takeIf { it.isNotEmpty() },
+            raw.content.takeIf { it.isNotEmpty() },
+            raw.url?.takeIf { it.isNotEmpty() },
+            raw.ogTitle?.takeIf { it.isNotEmpty() },
+            raw.ogDescription?.takeIf { it.isNotEmpty() },
+            raw.originalFileName?.takeIf { it.isNotEmpty() },
+            raw.tagsCsv.takeIf { it.isNotEmpty() },
+            raw.ocrExtractedText.takeIf { it.isNotEmpty() }
+        )
+        return nonBlankPlaintext.any { !LocalVaultCrypto.isEncryptedString(it) }
+    }
+
+    private fun needsRevisionEncryption(raw: EntryRevisionEntity): Boolean {
+        val nonBlankPlaintext = listOf(
+            raw.title,
+            raw.content,
+            raw.tagsCsv,
+            raw.summary
+        ).filter { it.isNotEmpty() }
+        return nonBlankPlaintext.any { !LocalVaultCrypto.isEncryptedString(it) }
+    }
+
+    suspend fun migratePlaintextDataToEncrypted(): Int {
+        var migrated = 0
+        runCatching {
+            migrated += fileVaultManager.encryptPlaintextVaultFilesIfNeeded()
+            database.withTransaction {
+                entryDao.getAllEntriesOnce().forEach { raw ->
+                    if (needsEntryEncryption(raw)) {
+                        entryDao.updateEntry(encryptEntry(decryptEntry(raw)))
+                        migrated++
+                    }
+                }
+                revisionDao.getAllRevisionsOnce().forEach { rawRev ->
+                    if (needsRevisionEncryption(rawRev)) {
+                        revisionDao.insertRevision(encryptRevision(decryptRevision(rawRev)))
+                        migrated++
+                    }
+                }
+            }
+        }
+        return migrated
+    }
 
     suspend fun createFolder(name: String, colorHex: Long): Long {
         val clean = name.trim()
@@ -209,43 +304,40 @@ class OmniSaveRepository(
         var localPath: String? = null
         var originalFileName: String? = null
         var mimeType: String? = null
-        var resolvedContent = com.example.service.DocumentFormatEngine.normalizeUtf8(content.trim())
+        var resolvedContent = DocumentFormatEngine.normalizeUtf8(content.trim())
 
         if (importedUri != null) {
             val imported = fileVaultManager.importFromUri(importedUri)
             if (imported != null) {
                 localPath = imported.localPath
-                originalFileName = com.example.service.DocumentFormatEngine.normalizeUtf8(imported.originalName)
+                originalFileName = DocumentFormatEngine.normalizeUtf8(imported.originalName)
                 mimeType = imported.mimeType
                 val lowerOrig = imported.originalName.lowercase()
                 if (resolvedContent.isBlank()) {
                     resolvedContent = when {
                         lowerOrig.endsWith(".docx") || imported.mimeType.contains("wordprocessingml") -> {
                             runCatching {
-                                com.example.service.DocumentFormatEngine.extractTextFromDocxBytes(
-                                    java.io.File(imported.localPath).readBytes()
-                                )
+                                val bytes = fileVaultManager.readBytes(imported.localPath) ?: ByteArray(0)
+                                DocumentFormatEngine.extractTextFromDocxBytes(bytes)
                             }.getOrDefault("")
                         }
                         lowerOrig.endsWith(".doc") || imported.mimeType.equals("application/msword", ignoreCase = true) -> {
                             runCatching {
-                                com.example.service.DocumentFormatEngine.extractReadableTextFromLegacyDocBytes(
-                                    java.io.File(imported.localPath).readBytes()
-                                )
+                                val bytes = fileVaultManager.readBytes(imported.localPath) ?: ByteArray(0)
+                                DocumentFormatEngine.extractReadableTextFromLegacyDocBytes(bytes)
                             }.getOrDefault("")
                         }
                         lowerOrig.endsWith(".pdf") || imported.mimeType.equals("application/pdf", ignoreCase = true) -> {
                             runCatching {
-                                com.example.service.DocumentFormatEngine.extractSelectableTextFromPdfBytes(
-                                    java.io.File(imported.localPath).readBytes()
-                                ).take(6000)
+                                val bytes = fileVaultManager.readBytes(imported.localPath) ?: ByteArray(0)
+                                DocumentFormatEngine.extractSelectableTextFromPdfBytes(bytes).take(6000)
                             }.getOrDefault("")
                         }
                         type == EntryType.MARKDOWN || type == EntryType.DOCUMENT ||
                             imported.mimeType.startsWith("text/") ||
                             lowerOrig.endsWith(".md") || lowerOrig.endsWith(".markdown") ||
                             lowerOrig.endsWith(".txt") || lowerOrig.endsWith(".json") -> {
-                            com.example.service.DocumentFormatEngine.normalizeUtf8(
+                            DocumentFormatEngine.normalizeUtf8(
                                 fileVaultManager.readUtf8Text(imported.localPath)
                             )
                         }
@@ -256,7 +348,7 @@ class OmniSaveRepository(
         }
 
         val normalizedUrl = rawUrl?.let { ogFetcher.normalizeUrl(it) }?.takeIf { it.isNotBlank() }
-        val resolvedTitle = com.example.service.DocumentFormatEngine.normalizeUtf8(
+        val resolvedTitle = DocumentFormatEngine.normalizeUtf8(
             title.trim().ifBlank {
                 originalFileName
                     ?: normalizedUrl?.removePrefix("https://")?.removePrefix("http://")?.take(48)
@@ -265,7 +357,7 @@ class OmniSaveRepository(
         )
 
         val manualOnlyTags = manualTags
-            .map { com.example.service.DocumentFormatEngine.normalizeUtf8(it.trim()) }
+            .map { DocumentFormatEngine.normalizeUtf8(it.trim()) }
             .filter { it.isNotBlank() }
             .distinctBy { it.lowercase() }
             .take(8)
@@ -297,16 +389,18 @@ class OmniSaveRepository(
             isLocked = isLocked
         )
 
-        val newId = entryDao.insertEntry(entry)
+        val newId = entryDao.insertEntry(encryptEntry(entry))
 
         revisionDao.insertRevision(
-            EntryRevisionEntity(
-                entryId = newId,
-                versionNumber = 1,
-                title = resolvedTitle,
-                content = resolvedContent,
-                tagsCsv = entry.tagsCsv,
-                summary = "Initial capture"
+            encryptRevision(
+                EntryRevisionEntity(
+                    entryId = newId,
+                    versionNumber = 1,
+                    title = resolvedTitle,
+                    content = resolvedContent,
+                    tagsCsv = entry.tagsCsv,
+                    summary = "Initial capture"
+                )
             )
         )
 
@@ -314,20 +408,22 @@ class OmniSaveRepository(
             scope.launch {
                 val og = ogFetcher.fetchMetadata(normalizedUrl)
                 database.withTransaction {
-                    val latest = entryDao.getEntryById(newId) ?: return@withTransaction
+                    val latest = entryDao.getEntryById(newId)?.let(::decryptEntry) ?: return@withTransaction
                     val updatedTitle = if (title.isBlank() && !og.title.isNullOrBlank()) {
                         og.title
                     } else {
                         latest.title
                     }
                     entryDao.updateEntry(
-                        latest.copy(
-                            title = updatedTitle,
-                            ogTitle = og.title,
-                            ogDescription = og.description,
-                            ogImageUrl = og.imageUrl,
-                            ogFaviconUrl = og.faviconUrl,
-                            updatedAt = System.currentTimeMillis()
+                        encryptEntry(
+                            latest.copy(
+                                title = updatedTitle,
+                                ogTitle = og.title,
+                                ogDescription = og.description,
+                                ogImageUrl = og.imageUrl,
+                                ogFaviconUrl = og.faviconUrl,
+                                updatedAt = System.currentTimeMillis()
+                            )
                         )
                     )
                 }
@@ -341,12 +437,14 @@ class OmniSaveRepository(
                     localFilePath = localPath
                 )
                 database.withTransaction {
-                    val latest = entryDao.getEntryById(newId) ?: return@withTransaction
+                    val latest = entryDao.getEntryById(newId)?.let(::decryptEntry) ?: return@withTransaction
                     entryDao.updateEntry(
-                        latest.copy(
-                            ocrExtractedText = scan.extractedText,
-                            ocrStatus = "DONE",
-                            updatedAt = System.currentTimeMillis()
+                        encryptEntry(
+                            latest.copy(
+                                ocrExtractedText = scan.extractedText,
+                                ocrStatus = "DONE",
+                                updatedAt = System.currentTimeMillis()
+                            )
                         )
                     )
                 }
@@ -364,7 +462,7 @@ class OmniSaveRepository(
         newFolderId: Long?,
         revisionSummary: String = "Edited note"
     ) = database.withTransaction {
-        val current = entryDao.getEntryById(entryId) ?: return@withTransaction
+        val current = entryDao.getEntryById(entryId)?.let(::decryptEntry) ?: return@withTransaction
         val cleanTitle = newTitle.trim().ifBlank { current.title }
         val cleanTags = newTags.map { it.trim() }.filter { it.isNotBlank() }
             .distinctBy { it.lowercase() }
@@ -377,17 +475,19 @@ class OmniSaveRepository(
             folderId = newFolderId,
             updatedAt = System.currentTimeMillis()
         )
-        entryDao.updateEntry(updated)
+        entryDao.updateEntry(encryptEntry(updated))
 
         val nextVersion = revisionDao.getMaxVersionNumber(entryId) + 1
         revisionDao.insertRevision(
-            EntryRevisionEntity(
-                entryId = entryId,
-                versionNumber = nextVersion,
-                title = cleanTitle,
-                content = newContent,
-                tagsCsv = cleanTags,
-                summary = revisionSummary
+            encryptRevision(
+                EntryRevisionEntity(
+                    entryId = entryId,
+                    versionNumber = nextVersion,
+                    title = cleanTitle,
+                    content = newContent,
+                    tagsCsv = cleanTags,
+                    summary = revisionSummary
+                )
             )
         )
     }
@@ -401,7 +501,7 @@ class OmniSaveRepository(
         monographPassword: String? = null
     ): Result<Boolean> {
         val updatedEntry = database.withTransaction {
-            val current = entryDao.getEntryById(entryId) ?: return@withTransaction null
+            val current = entryDao.getEntryById(entryId)?.let(::decryptEntry) ?: return@withTransaction null
             val cleanTitle = newTitle.trim().ifBlank { current.title }
             val cleanTags = newTags.map { it.trim() }.filter { it.isNotBlank() }
                 .distinctBy { it.lowercase() }
@@ -417,17 +517,19 @@ class OmniSaveRepository(
                 monographPublishedAt = if (hasMonograph) now else current.monographPublishedAt,
                 updatedAt = now
             )
-            entryDao.updateEntry(next)
+            entryDao.updateEntry(encryptEntry(next))
 
             val nextVersion = revisionDao.getMaxVersionNumber(entryId) + 1
             revisionDao.insertRevision(
-                EntryRevisionEntity(
-                    entryId = entryId,
-                    versionNumber = nextVersion,
-                    title = cleanTitle,
-                    content = newContent,
-                    tagsCsv = cleanTags,
-                    summary = if (hasMonograph) "Updated Monograph snapshot" else "Edited note"
+                encryptRevision(
+                    EntryRevisionEntity(
+                        entryId = entryId,
+                        versionNumber = nextVersion,
+                        title = cleanTitle,
+                        content = newContent,
+                        tagsCsv = cleanTags,
+                        summary = if (hasMonograph) "Updated Monograph snapshot" else "Edited note"
+                    )
                 )
             )
             next
@@ -475,24 +577,26 @@ class OmniSaveRepository(
     }
 
     suspend fun restoreRevision(revision: EntryRevisionEntity) = database.withTransaction {
-        val current = entryDao.getEntryById(revision.entryId) ?: return@withTransaction
+        val current = entryDao.getEntryById(revision.entryId)?.let(::decryptEntry) ?: return@withTransaction
         val updated = current.copy(
             title = revision.title,
             content = revision.content,
             tagsCsv = revision.tagsCsv,
             updatedAt = System.currentTimeMillis()
         )
-        entryDao.updateEntry(updated)
+        entryDao.updateEntry(encryptEntry(updated))
 
         val nextVersion = revisionDao.getMaxVersionNumber(revision.entryId) + 1
         revisionDao.insertRevision(
-            EntryRevisionEntity(
-                entryId = revision.entryId,
-                versionNumber = nextVersion,
-                title = revision.title,
-                content = revision.content,
-                tagsCsv = revision.tagsCsv,
-                summary = "Restored from v${revision.versionNumber}"
+            encryptRevision(
+                EntryRevisionEntity(
+                    entryId = revision.entryId,
+                    versionNumber = nextVersion,
+                    title = revision.title,
+                    content = revision.content,
+                    tagsCsv = revision.tagsCsv,
+                    summary = "Restored from v${revision.versionNumber}"
+                )
             )
         )
     }
@@ -577,7 +681,7 @@ class OmniSaveRepository(
         rawPassword: String,
         selfDestructMode: MonographSelfDestructMode
     ): Result<String> {
-        val current = entryDao.getEntryById(entryId)
+        val current = entryDao.getEntryById(entryId)?.let(::decryptEntry)
             ?: return Result.failure(IllegalArgumentException("Note not found"))
         val slug = current.monographId?.takeIf { it.length in 6..64 }
             ?: UUID.randomUUID().toString().replace("-", "").take(10)
@@ -645,7 +749,7 @@ class OmniSaveRepository(
         entryId: Long,
         monographPassword: String? = null
     ): Result<Boolean> {
-        val current = entryDao.getEntryById(entryId)
+        val current = entryDao.getEntryById(entryId)?.let(::decryptEntry)
             ?: return Result.failure(IllegalArgumentException("Note not found"))
         if (current.monographUrl.isNullOrBlank()) return Result.success(false)
         val now = System.currentTimeMillis()
@@ -773,11 +877,11 @@ class OmniSaveRepository(
     }
 
     suspend fun refreshLinkMetadata(entryId: Long): Boolean {
-        val initial = entryDao.getEntryById(entryId) ?: return false
+        val initial = entryDao.getEntryById(entryId)?.let(::decryptEntry) ?: return false
         val url = initial.url?.takeIf { it.isNotBlank() } ?: return false
         val og = ogFetcher.fetchMetadata(url)
         return database.withTransaction {
-            val current = entryDao.getEntryById(entryId) ?: return@withTransaction false
+            val current = entryDao.getEntryById(entryId)?.let(::decryptEntry) ?: return@withTransaction false
             val updatedTitle = if (!og.title.isNullOrBlank() &&
                 (current.title == current.ogTitle || current.title.startsWith("http") || current.title.contains("."))
             ) {
@@ -786,13 +890,15 @@ class OmniSaveRepository(
                 current.title
             }
             entryDao.updateEntry(
-                current.copy(
-                    title = updatedTitle,
-                    ogTitle = og.title ?: current.ogTitle,
-                    ogDescription = og.description ?: current.ogDescription,
-                    ogImageUrl = og.imageUrl ?: current.ogImageUrl,
-                    ogFaviconUrl = og.faviconUrl ?: current.ogFaviconUrl,
-                    updatedAt = System.currentTimeMillis()
+                encryptEntry(
+                    current.copy(
+                        title = updatedTitle,
+                        ogTitle = og.title ?: current.ogTitle,
+                        ogDescription = og.description ?: current.ogDescription,
+                        ogImageUrl = og.imageUrl ?: current.ogImageUrl,
+                        ogFaviconUrl = og.faviconUrl ?: current.ogFaviconUrl,
+                        updatedAt = System.currentTimeMillis()
+                    )
                 )
             )
             true
@@ -842,10 +948,10 @@ class OmniSaveRepository(
                     }
                 }
 
-                val normalizedTitle = com.example.service.DocumentFormatEngine.normalizeUtf8(record.title)
-                val normalizedContent = com.example.service.DocumentFormatEngine.normalizeUtf8(record.content)
+                val normalizedTitle = DocumentFormatEngine.normalizeUtf8(record.title)
+                val normalizedContent = DocumentFormatEngine.normalizeUtf8(record.content)
                 val finalTags = record.tags
-                    .map { com.example.service.DocumentFormatEngine.normalizeUtf8(it.trim()) }
+                    .map { DocumentFormatEngine.normalizeUtf8(it.trim()) }
                     .filter { it.isNotBlank() }
                     .distinctBy { it.lowercase() }
                     .take(8)
@@ -877,32 +983,36 @@ class OmniSaveRepository(
                     createdAt = record.createdAt,
                     updatedAt = record.updatedAt
                 )
-                val insertedId = entryDao.insertEntry(entry)
+                val insertedId = entryDao.insertEntry(encryptEntry(entry))
 
                 val matchingRevs = batch.revisions.filter { it.legacyEntryId == record.legacyId }
                 if (matchingRevs.isEmpty()) {
                     revisionDao.insertRevision(
-                        EntryRevisionEntity(
-                            entryId = insertedId,
-                            versionNumber = 1,
-                            title = entry.title,
-                            content = entry.content,
-                            tagsCsv = entry.tagsCsv,
-                            summary = "Imported from ${record.originalFileName ?: "file"}",
-                            createdAt = entry.createdAt
+                        encryptRevision(
+                            EntryRevisionEntity(
+                                entryId = insertedId,
+                                versionNumber = 1,
+                                title = entry.title,
+                                content = entry.content,
+                                tagsCsv = entry.tagsCsv,
+                                summary = "Imported from ${record.originalFileName ?: "file"}",
+                                createdAt = entry.createdAt
+                            )
                         )
                     )
                 } else {
                     matchingRevs.forEach { rev ->
                         revisionDao.insertRevision(
-                            EntryRevisionEntity(
-                                entryId = insertedId,
-                                versionNumber = rev.versionNumber,
-                                title = rev.title,
-                                content = rev.content,
-                                tagsCsv = rev.tagsCsv,
-                                summary = rev.summary,
-                                createdAt = rev.createdAt
+                            encryptRevision(
+                                EntryRevisionEntity(
+                                    entryId = insertedId,
+                                    versionNumber = rev.versionNumber,
+                                    title = rev.title,
+                                    content = rev.content,
+                                    tagsCsv = rev.tagsCsv,
+                                    summary = rev.summary,
+                                    createdAt = rev.createdAt
+                                )
                             )
                         )
                     }
@@ -932,7 +1042,7 @@ class OmniSaveRepository(
     suspend fun addCustomTag(rawTag: String): String? = prefsStore.addCustomTag(rawTag)
 
     suspend fun deleteTagFromWorkspace(rawTag: String) {
-        val cleanTarget = com.example.service.DocumentFormatEngine.normalizeUtf8(
+        val cleanTarget = DocumentFormatEngine.normalizeUtf8(
             rawTag.trim().removePrefix("#").trim()
         )
         if (cleanTarget.isBlank()) return
@@ -940,7 +1050,7 @@ class OmniSaveRepository(
         prefsStore.removeCustomTag(cleanTarget)
         database.withTransaction {
             val now = System.currentTimeMillis()
-            val allEntries = entryDao.getAllEntriesOnce()
+            val allEntries = entryDao.getAllEntriesOnce().map(::decryptEntry)
             allEntries.forEach { entry ->
                 val currentTags = entry.tagsCsv
                     .split(",")
@@ -949,9 +1059,11 @@ class OmniSaveRepository(
                 if (currentTags.any { it.equals(cleanTarget, ignoreCase = true) }) {
                     val remaining = currentTags.filterNot { it.equals(cleanTarget, ignoreCase = true) }
                     entryDao.updateEntry(
-                        entry.copy(
-                            tagsCsv = remaining.joinToString(", "),
-                            updatedAt = now
+                        encryptEntry(
+                            entry.copy(
+                                tagsCsv = remaining.joinToString(", "),
+                                updatedAt = now
+                            )
                         )
                     )
                 }
@@ -1057,8 +1169,8 @@ class OmniSaveRepository(
     suspend fun exportFullBackupZip(destinationUri: Uri): Result<ZipBackupSummary> {
         val folders = folderDao.getAllFoldersOnce()
         val merges = mergeDao.getAllMergesOnce()
-        val entries = entryDao.getAllEntriesOnce()
-        val revisions = revisionDao.getAllRevisionsOnce()
+        val entries = entryDao.getAllEntriesOnce().map(::decryptEntry)
+        val revisions = revisionDao.getAllRevisionsOnce().map(::decryptRevision)
         return zipExporter.exportToUri(destinationUri, folders, merges, entries, revisions)
     }
 }

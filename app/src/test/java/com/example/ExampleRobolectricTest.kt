@@ -6,15 +6,18 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.OmniSaveRepository
 import com.example.data.local.ArchiveEntryEntity
+import com.example.data.local.EntryRevisionEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.OmniSaveDatabase
 import com.example.data.model.AccentPalette
 import com.example.data.model.AppLockAuthType
+import com.example.data.model.BoardThemeMode
 import com.example.data.model.EntryType
 import com.example.data.model.MonographSelfDestructMode
 import com.example.data.preferences.WorkspacePreferencesStore
 import com.example.service.DocumentFormatEngine
 import com.example.service.FileVaultManager
+import com.example.service.LocalVaultCrypto
 import com.example.service.MonographCryptoHelper
 import com.example.service.NoteImportManager
 import com.example.service.OcrTaggingEngine
@@ -28,6 +31,7 @@ import com.example.ui.components.MarkdownTableAlign
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -364,9 +368,11 @@ class ExampleRobolectricTest {
             noteColorIndex = 0
         )
 
-        val created = db.archiveEntryDao().getEntryById(unfiledId)!!
-        assertEquals(null, created.folderId)
-        assertEquals("custom-tag", created.tagsCsv)
+        val rawCreated = db.archiveEntryDao().getEntryById(unfiledId)!!
+        assertEquals(null, rawCreated.folderId)
+        assertTrue(LocalVaultCrypto.isEncryptedString(rawCreated.tagsCsv))
+        val decryptedCreated = repository.entriesFlow.first().first { it.id == unfiledId }
+        assertEquals("custom-tag", decryptedCreated.tagsCsv)
 
         val noTagsId = repository.createEntry(
             type = EntryType.AI_CHAT,
@@ -716,9 +722,163 @@ class ExampleRobolectricTest {
         assertFalse(prefs.customTags.any { it.equals("TargetTag", ignoreCase = true) })
         assertTrue(prefs.customTags.contains("KeepTag"))
 
-        val updatedA = db.archiveEntryDao().getEntryById(noteA)!!
-        val updatedB = db.archiveEntryDao().getEntryById(noteB)!!
+        val decryptedEntries = repository.entriesFlow.first()
+        val updatedA = decryptedEntries.first { it.id == noteA }
+        val updatedB = decryptedEntries.first { it.id == noteB }
         assertEquals("KeepTag", updatedA.tagsCsv)
         assertEquals("KeepTag", updatedB.tagsCsv)
+    }
+
+    @Test
+    fun localVaultCrypto_encryptsAndDecryptsStringsAndVaultFiles() = runTest {
+        val sampleText = "OmniSave private vault payload • বাংলা নোট ২০২৬"
+        val ciphertext = LocalVaultCrypto.encryptString(context, sampleText)
+        assertTrue(LocalVaultCrypto.isEncryptedString(ciphertext))
+        assertNotEquals(sampleText, ciphertext)
+        assertEquals(sampleText, LocalVaultCrypto.decryptString(context, ciphertext))
+        assertEquals("Legacy unencrypted note", LocalVaultCrypto.decryptString(context, "Legacy unencrypted note"))
+
+        val rawBytes = "Secret attachment binary content".toByteArray(Charsets.UTF_8)
+        val writtenFile = vaultManager.writeEncryptedAttachment(rawBytes, "secret_note.txt", "unit_test_vault")
+        assertNotNull(writtenFile)
+        val diskBytes = writtenFile!!.readBytes()
+        assertTrue(LocalVaultCrypto.isEncryptedFileBytes(diskBytes))
+        assertFalse(diskBytes.contentEquals(rawBytes))
+
+        val decryptedBytes = vaultManager.readBytes(writtenFile.absolutePath)
+        assertNotNull(decryptedBytes)
+        assertArrayEquals(rawBytes, decryptedBytes)
+        assertEquals("Secret attachment binary content", vaultManager.readUtf8Text(writtenFile.absolutePath))
+        vaultManager.deleteLocalFile(writtenFile.absolutePath)
+    }
+
+    @Test
+    fun omniSaveRepository_encryptsAtRestAndMigratesLegacyPlaintext() = runTest {
+        val prefsStore = WorkspacePreferencesStore(context)
+        val repository = OmniSaveRepository(
+            database = db,
+            prefsStore = prefsStore,
+            fileVaultManager = vaultManager,
+            ogFetcher = OgMetadataFetcher(),
+            ocrEngine = ocrEngine,
+            zipExporter = ZipBackupExporter(context),
+            noteImporter = importer
+        )
+
+        val createdId = repository.createEntry(
+            type = EntryType.NOTE,
+            title = "Encrypted At Rest",
+            content = "Top secret journal paragraph.",
+            rawUrl = "https://omnisave.example/private",
+            importedUri = null,
+            manualFolderId = null,
+            manualTags = listOf("vault"),
+            pinToBoard = true,
+            starItem = false,
+            noteColorIndex = 0
+        )
+
+        val rawStored = db.archiveEntryDao().getEntryById(createdId)!!
+        assertTrue(LocalVaultCrypto.isEncryptedString(rawStored.title))
+        assertTrue(LocalVaultCrypto.isEncryptedString(rawStored.content))
+        assertTrue(LocalVaultCrypto.isEncryptedString(rawStored.url))
+        assertTrue(LocalVaultCrypto.isEncryptedString(rawStored.tagsCsv))
+
+        val legacyId = db.archiveEntryDao().insertEntry(
+            ArchiveEntryEntity(
+                type = "NOTE",
+                title = "Legacy Plaintext Title",
+                content = "Legacy plaintext body",
+                tagsCsv = "legacy",
+                ocrExtractedText = "OCR raw text"
+            )
+        )
+        db.entryRevisionDao().insertRevision(
+            EntryRevisionEntity(
+                entryId = legacyId,
+                versionNumber = 1,
+                title = "Legacy Plaintext Title",
+                content = "Legacy plaintext body",
+                tagsCsv = "legacy",
+                summary = "Initial capture"
+            )
+        )
+
+        val migratedCount = repository.migratePlaintextDataToEncrypted()
+        assertTrue(migratedCount >= 2)
+
+        val migratedRaw = db.archiveEntryDao().getEntryById(legacyId)!!
+        assertTrue(LocalVaultCrypto.isEncryptedString(migratedRaw.title))
+        assertTrue(LocalVaultCrypto.isEncryptedString(migratedRaw.content))
+        assertTrue(LocalVaultCrypto.isEncryptedString(migratedRaw.tagsCsv))
+        assertTrue(LocalVaultCrypto.isEncryptedString(migratedRaw.ocrExtractedText))
+
+        val decryptedLegacy = repository.entriesFlow.first().first { it.id == legacyId }
+        assertEquals("Legacy Plaintext Title", decryptedLegacy.title)
+        assertEquals("Legacy plaintext body", decryptedLegacy.content)
+        assertEquals("legacy", decryptedLegacy.tagsCsv)
+    }
+
+    @Test
+    fun themeAndAccentPalettes_preserveExistingAndPersistNewMinimalistThemes() = runTest {
+        assertTrue(
+            BoardThemeMode.entries.containsAll(
+                listOf(
+                    BoardThemeMode.DAYLIGHT_CORK,
+                    BoardThemeMode.HIGH_CONTRAST_DARK,
+                    BoardThemeMode.TRANSPARENT,
+                    BoardThemeMode.CUSTOM_WALLPAPER,
+                    BoardThemeMode.WARM_CREAM,
+                    BoardThemeMode.MATTE_DARK,
+                    BoardThemeMode.OLED_MIX
+                )
+            )
+        )
+        assertTrue(
+            AccentPalette.entries.containsAll(
+                listOf(
+                    AccentPalette.PURE_RED,
+                    AccentPalette.BRIGHT_SKY_BLUE,
+                    AccentPalette.ELECTRIC_VIOLET,
+                    AccentPalette.CORAL_ORANGE,
+                    AccentPalette.HALO_BLUE,
+                    AccentPalette.WARM_ESPRESSO,
+                    AccentPalette.TERRACOTTA_SAND,
+                    AccentPalette.SAGE_OLIVE
+                )
+            )
+        )
+
+        val prefsStore = WorkspacePreferencesStore(context)
+        val repository = OmniSaveRepository(
+            database = db,
+            prefsStore = prefsStore,
+            fileVaultManager = vaultManager,
+            ogFetcher = OgMetadataFetcher(),
+            ocrEngine = ocrEngine,
+            zipExporter = ZipBackupExporter(context),
+            noteImporter = importer
+        )
+
+        repository.setThemeMode(BoardThemeMode.WARM_CREAM)
+        repository.setAccentPalette(AccentPalette.WARM_ESPRESSO)
+        var prefs = repository.preferencesFlow.first()
+        assertEquals(BoardThemeMode.WARM_CREAM, prefs.themeMode)
+        assertFalse(prefs.isDarkMode)
+        assertEquals(AccentPalette.WARM_ESPRESSO, prefs.accentPalette)
+
+        repository.setThemeMode(BoardThemeMode.MATTE_DARK)
+        repository.setAccentPalette(AccentPalette.TERRACOTTA_SAND)
+        prefs = repository.preferencesFlow.first()
+        assertEquals(BoardThemeMode.MATTE_DARK, prefs.themeMode)
+        assertTrue(prefs.isDarkMode)
+        assertEquals(AccentPalette.TERRACOTTA_SAND, prefs.accentPalette)
+
+        repository.setThemeMode(BoardThemeMode.OLED_MIX)
+        repository.setAccentPalette(AccentPalette.SAGE_OLIVE)
+        prefs = repository.preferencesFlow.first()
+        assertEquals(BoardThemeMode.OLED_MIX, prefs.themeMode)
+        assertTrue(prefs.isDarkMode)
+        assertEquals(AccentPalette.SAGE_OLIVE, prefs.accentPalette)
     }
 }
